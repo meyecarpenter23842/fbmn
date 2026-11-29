@@ -49,3 +49,22 @@ test("offline inventory detects unsafe PostgreSQL-only constructs",()=>{
   assert.equal(hits.postgres_views,1);
   assert.equal(hits.advisory_locks,1);
 });
+
+import { sqliteType,sqliteValue,prepareLandingTable } from "../import-landing.mjs";
+
+test("SQLite landing data preserves IDs and precise monetary amounts",()=>{
+  assert.equal(sqliteType("numeric(12,2)"),"TEXT");
+  assert.equal(sqliteValue(encodeCell("000000100.50"),"numeric(12,2)"),"000000100.50");
+  assert.equal(sqliteValue(encodeCell(["Tập","Giấy"]),"text[]"),'["Tập","Giấy"]');
+  assert.equal(sqliteValue(encodeCell(true),"boolean"),1);
+  assert.equal(sqliteValue(encodeCell("9223372036854775807"),"bigint"),9223372036854775807n);
+  assert.throws(()=>sqliteValue(encodeCell("9223372036854775808"),"bigint"),/overflow/);
+  assert.throws(()=>sqliteType("tsvector"),/Unsupported/);
+});
+test("SQLite landing uses isolated, schema-qualified table names",()=>{
+  const ddl=prepareLandingTable({schema:"fbmn_catalog",name:"skus",
+    columns:[{name:"sku_cong_ty",pg_type:"text"},{name:"net_price",pg_type:"numeric(12,2)"}]});
+  assert.equal(ddl.name,"fbmn_import__fbmn_catalog__skus");
+  assert.match(ddl.create,/CREATE TABLE "fbmn_import__fbmn_catalog__skus"/);
+  assert.match(ddl.insert,/VALUES \(\?,\?\)/);
+});
