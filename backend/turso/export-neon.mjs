@@ -5,6 +5,8 @@
  */
 import { Client } from "pg";
 import { open } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createSnapshot, encodeCell, encryptSnapshot, quoteIdentifier, validateSnapshot } from "./snapshot.mjs";
 
 const TABLES = `
@@ -132,7 +134,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL("file://" + process.argv[1]).href)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   main().catch(e => {
     // Never echo URLs, passwords, SQL parameters, customer records or tokens.
     console.error("Neon export failed (no partial output):", e?.code || "blocked_or_invalid");
