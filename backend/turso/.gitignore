@@ -1,0 +1,8 @@
+# DB export files can contain customer PII, NET prices and auth data.
+*.enc.json
+*.snapshot.json
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+.env*
