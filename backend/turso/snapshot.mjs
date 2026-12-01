@@ -3,7 +3,8 @@ import {
 } from "node:crypto";
 
 const FORMAT = "fbmn-neon-encrypted-snapshot";
-const VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
+const readableVersion = version => version === 1 || version === SNAPSHOT_VERSION;
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export function quoteIdentifier(value) {
@@ -86,11 +87,11 @@ export function createSnapshot(metadata, tables) {
       throw new Error("Row shape mismatch for " + key);
     return { schema, name, columns, row_count: rows.length, row_sha256: digest(rows), rows };
   });
-  return { format: FORMAT, version: VERSION, metadata, tables: exported };
+  return { format: FORMAT, version: SNAPSHOT_VERSION, metadata, tables: exported };
 }
 
 export function validateSnapshot(snapshot) {
-  if (!snapshot || snapshot.format !== FORMAT || snapshot.version !== VERSION ||
+  if (!snapshot || snapshot.format !== FORMAT || !readableVersion(snapshot.version) ||
       !Array.isArray(snapshot.tables) || snapshot.tables.length === 0)
     throw new Error("Invalid or incomplete snapshot");
   const seen = new Set();
@@ -121,7 +122,7 @@ export function encryptSnapshot(snapshot, passphrase) {
   const plaintext = Buffer.from(JSON.stringify(snapshot), "utf8");
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return JSON.stringify({
-    format: FORMAT, version: VERSION, encryption: "aes-256-gcm", kdf: "scrypt",
+    format: FORMAT, version: snapshot.version, encryption: "aes-256-gcm", kdf: "scrypt",
     salt: salt.toString("base64"), nonce: nonce.toString("base64"),
     tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64")
   });
@@ -129,7 +130,7 @@ export function encryptSnapshot(snapshot, passphrase) {
 
 export function decryptSnapshot(envelopeJson, passphrase) {
   const envelope = JSON.parse(envelopeJson);
-  if (envelope?.format !== FORMAT || envelope?.version !== VERSION ||
+  if (envelope?.format !== FORMAT || !readableVersion(envelope?.version) ||
       envelope.encryption !== "aes-256-gcm" || envelope.kdf !== "scrypt")
     throw new Error("Unsupported snapshot format");
   const salt = Buffer.from(envelope.salt, "base64");
@@ -145,5 +146,7 @@ export function decryptSnapshot(envelopeJson, passphrase) {
   ]);
   const snapshot = JSON.parse(decoded.toString("utf8"));
   validateSnapshot(snapshot);
+  if (snapshot.version !== envelope.version)
+    throw new Error("Snapshot version mismatch");
   return snapshot;
 }

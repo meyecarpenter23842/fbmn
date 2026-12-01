@@ -7,7 +7,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decryptSnapshot, decodeCell, quoteIdentifier, validateSnapshot } from "./snapshot.mjs";
+import { decryptSnapshot, decodeCell, quoteIdentifier, validateSnapshot, SNAPSHOT_VERSION } from "./snapshot.mjs";
 
 export const landingName = table => {
   if (!table?.schema || !table?.name || typeof table.schema !== "string" || typeof table.name !== "string")
@@ -28,12 +28,17 @@ export function sqliteType(pgType) {
 }
 
 export function sqliteValue(encoded, pgType) {
-  const value = decodeCell(encoded);
-  if (value === null) return null;
   const type = String(pgType).toLowerCase().trim();
   const affinity = sqliteType(type);
-  if (type === "json" || type === "jsonb")
-    return encoded[0] === "pg_json" ? value : JSON.stringify(value);
+  if (type === "json" || type === "jsonb") {
+    // Only SQL NULL or raw PostgreSQL JSON text is lossless. Legacy JS
+    // objects/scalars may already have lost precision or JSON-null identity.
+    if (encoded?.[0] !== "pg_json" && encoded?.[0] !== "null")
+      throw new Error("JSON requires lossless pg_json encoding; re-export snapshot");
+    return decodeCell(encoded);
+  }
+  const value = decodeCell(encoded);
+  if (value === null) return null;
   if (type.endsWith("[]")) return JSON.stringify(value);
   if (type === "date") {
     // Old snapshots that tagged DATE as timestamp may already have lost the
@@ -106,6 +111,8 @@ const BUSINESS_SCHEMAS = new Set([
 
 export async function importLanding(db, snapshot) {
   validateSnapshot(snapshot);
+  if (snapshot.version !== SNAPSHOT_VERSION)
+    throw new Error("Legacy snapshot cannot be imported; re-export from PostgreSQL");
   const tables = [];
   let auth_tables_excluded = 0;
   // Complete scope/type validation before even opening a write transaction.

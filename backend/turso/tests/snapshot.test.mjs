@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { scanSql } from "../audit-postgres.mjs";
 import {
   quoteIdentifier,encodeCell,decodeCell,createSnapshot,validateSnapshot,
-  encryptSnapshot,decryptSnapshot,snapshotPgTypes,encodePgCell
+  encryptSnapshot,decryptSnapshot,snapshotPgTypes,encodePgCell,SNAPSHOT_VERSION
 } from "../snapshot.mjs";
 
 test("identifier escaping disallows nul and escapes quotes",()=>{
@@ -165,5 +165,48 @@ test("landing refuses nonempty target inside transaction without changing it",as
     exampleTable("fbmn_catalog","products",["sku-1"])
   ])),/Target is not empty/);
   assert.equal(state.rolledBack,true);
+  assert.deepEqual(state.committed,[]);
+});
+
+test("legacy JSON and JSONB tags fail closed, including JSON null and scalar strings",()=>{
+  for (const type of ["json","jsonb"]) {
+    for (const cell of [["json",null],["json",9007199254740992],
+      ["json",{"amount":9007199254740992}],["json","12345678901234567890"],
+      ["timestamp","2026-12-01T00:00:00Z"]]) {
+      assert.throws(()=>sqliteValue(cell,type),/JSON requires lossless pg_json/);
+    }
+    assert.equal(sqliteValue(["null"],type),null);
+    assert.equal(sqliteValue(["pg_json","null"],type),"null");
+    assert.equal(sqliteValue(["pg_json","12345678901234567890123456789"],type),"12345678901234567890123456789");
+    assert.throws(()=>sqliteValue(["pg_json","not-json"],type));
+  }
+});
+
+test("legacy snapshots remain readable for backup recovery but cannot reach Turso",async()=>{
+  const data=createSnapshot({},[{
+    schema:"fbmn_catalog",name:"products",columns:[{name:"payload",pg_type:"jsonb"}],
+    rows:[[encodeCell(null)]]
+  }]);
+  assert.equal(data.version,SNAPSHOT_VERSION);
+  const legacy={...data,version:1};
+  const secret="synthetic legacy archive test key";
+  const archive=encryptSnapshot(legacy,secret);
+  const restored=decryptSnapshot(archive,secret);
+  assert.equal(restored.version,1);
+  assert.deepEqual(validateSnapshot(restored),{table_count:1,row_count:1});
+  const {db,state}=transactionDouble();
+  await assert.rejects(importLanding(db,restored),/Legacy snapshot cannot be imported/);
+  assert.equal(state.opened,0);
+});
+
+test("lossy JSON in a current snapshot aborts before any target transaction",async()=>{
+  const data=createSnapshot({},[
+    exampleTable("fbmn_admin","principals",["user-1"]),
+    {schema:"fbmn_catalog",name:"products",
+      columns:[{name:"payload",pg_type:"jsonb"}],rows:[[encodeCell({amount:9007199254740992})]]}
+  ]);
+  const {db,state}=transactionDouble();
+  await assert.rejects(importLanding(db,data),/JSON requires lossless pg_json/);
+  assert.equal(state.opened,0);
   assert.deepEqual(state.committed,[]);
 });
