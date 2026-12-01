@@ -5,7 +5,7 @@
 import {readFileSync,appendFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {authorizeOpsComment} from "./authorize-ops-comment.mjs";
+import {authorizeOpsComment,verifyLiveOpsComment} from "./authorize-ops-comment.mjs";
 import {latestReview,checksGreen,needsCeoBuildChecks} from "./authorize-ceo-issue-deploy.mjs";
 
 const DEV="meyecarpenter23842/fbmn", UPSTREAM="alibaba240185/fbmn";
@@ -14,6 +14,7 @@ const BASE_CHECKS=["quality","Build isolated public API Worker (dry run only)",
 const hash=value=>typeof value==="string"&&/^[a-f0-9]{40}$/.test(value);
 const need=(ok,message)=>{if(!ok)throw Error(message);};
 export async function authorizeOpsRelease(env,event,fetcher=fetch) {
+  need(env.GITHUB_RUN_ATTEMPT==="1","Rerun denied; submit a fresh Issue comment");
   need(env.GITHUB_REPOSITORY===DEV && env.GITHUB_REF==="refs/heads/main" &&
     hash(env.GITHUB_SHA),"Unexpected release workflow context");
   const intent=await authorizeOpsComment(event,DEV,env.GH_TOKEN,fetcher);
@@ -40,12 +41,7 @@ export async function authorizeOpsRelease(env,event,fetcher=fetch) {
     }
     throw Error("Release verification pagination limit");
   }
-  const issue=await get("repos/"+DEV+"/issues/131");
-  need(issue.number===131&&issue.state==="open"&&!issue.pull_request,"Control Issue closed or invalid");
-  const comment=await get("repos/"+DEV+"/issues/comments/"+event.comment.id);
-  need(comment.id===event.comment.id&&comment.user?.id===event.comment.user.id&&
-    comment.body===event.comment.body&&comment.issue_url==="https://api.github.com/repos/"+DEV+"/issues/131"&&
-    comment.created_at===comment.updated_at,"Comment deleted, edited or not in control Issue");
+  await verifyLiveOpsComment(event,DEV,env.GH_TOKEN,fetcher);
   const main=await get("repos/"+DEV+"/git/ref/heads/main");
   const sha=main.object?.sha;
   need(hash(sha)&&sha===env.GITHUB_SHA&&(!env.EXPECTED_SHA||sha===env.EXPECTED_SHA),
@@ -88,6 +84,9 @@ export async function authorizeOpsRelease(env,event,fetcher=fetch) {
   const finalDev=await get("repos/"+DEV+"/git/ref/heads/main");
   const finalUp=await get("repos/"+UPSTREAM+"/git/ref/heads/main",upstreamToken);
   need(finalDev.object?.sha===sha&&finalUp.object?.sha===upstreamSha,"Main advanced during authorization");
+  // Check actor and live comment again after the slower CI/review/sync requests.
+  await authorizeOpsComment(event,DEV,env.GH_TOKEN,fetcher);
+  await verifyLiveOpsComment(event,DEV,env.GH_TOKEN,fetcher);
   return {sha,target:intent.target,pr_number:String(number),upstream_sha:upstreamSha};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

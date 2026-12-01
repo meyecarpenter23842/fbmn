@@ -4,10 +4,11 @@ import {readFileSync} from "node:fs";
 import {authorizeOpsRelease} from "../scripts/authorize-ops-release.mjs";
 const dev="meyecarpenter23842/fbmn",up="alibaba240185/fbmn";
 const sha="a".repeat(40),reviewed="b".repeat(40),tree="c".repeat(40),upsha="d".repeat(40);
-const env={GITHUB_REPOSITORY:dev,GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,GH_TOKEN:"fixture",
+const env={GITHUB_REPOSITORY:dev,GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,GITHUB_RUN_ATTEMPT:"1",GH_TOKEN:"fixture",
  FBMN_UPSTREAM_READ_TOKEN:"fixture-read",FBMN_OPS_RELEASE_ENABLED:"true"};
 const event={action:"created",repository:{full_name:dev},issue:{number:131,state:"open"},
- comment:{id:123,body:"/deploy admin production",user:{id:99,type:"User",login:"new-operator"}},
+ comment:{id:123,body:"/deploy admin production",user:{id:99,type:"User",login:"new-operator"},
+  created_at:"2026-12-01",updated_at:"2026-12-01"},
  sender:{id:99}};
 const pr={number:132,state:"closed",merged:true,merged_at:"2026-12-01",merge_commit_sha:sha,
  base:{ref:"main",repo:{full_name:dev}},head:{sha:reviewed,repo:{full_name:dev}}};
@@ -74,4 +75,27 @@ test("Issue release workflow is command-specific, guarded and does not auto-depl
  assert.equal((y.match(/vercel promote "\$STAGED_URL" --yes/g)||[]).length,1);
  assert.equal((y.match(/wrangler deploy --config wrangler.jsonc/g)||[]).length,2);
  assert.doesNotMatch(y,/\bpush:\s*\n\s*branches:|psql |pg_restore |--token=/);
+});
+
+test("a rerun cannot reuse the same deployment comment even if every other gate still passes",async()=>{
+ const accepted=await authorizeOpsRelease(env,event,mock());
+ assert.equal(accepted.sha,sha);
+ for(const attempt of ["2","3","0","",undefined]){
+   await assert.rejects(()=>authorizeOpsRelease({...env,GITHUB_RUN_ATTEMPT:attempt,
+     EXPECTED_SHA:sha,EXPECTED_TARGET:accepted.target},event,
+     ()=>assert.fail("Rerun must be rejected before API or release access")),/Rerun denied/);
+ }
+});
+test("release rechecks the live comment after the slower review and upstream checks",async()=>{
+ let commentReads=0;
+ const fetcher=mock();
+ const edited=async(url,options)=>{
+  const result=await fetcher(url,options);
+  if(url.endsWith("/issues/comments/123") && ++commentReads===2){
+    return {ok:true,json:async()=>({...await result.json(),body:"/deploy website production"})};
+  }
+  return result;
+ };
+ await assert.rejects(()=>authorizeOpsRelease(env,event,edited),/edited/);
+ assert.equal(commentReads,2);
 });

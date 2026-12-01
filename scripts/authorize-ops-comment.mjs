@@ -71,3 +71,39 @@ export async function authorizeOpsComment(event, repository, token, fetcher = fe
     throw Error("OPS requires current write-level repository access");
   return intent;
 }
+
+/** Recheck the live issue and comment, not just the queued created-event payload.
+ * Call again immediately before using any DB or deploy credential.
+ */
+export async function verifyLiveOpsComment(event, repository, token, fetcher = fetch) {
+  parseOpsComment(event, repository);
+  if (typeof token !== "string" || !token) throw Error("Missing OPS permission token");
+  const original = event.comment;
+  if (typeof original.created_at !== "string" || !original.created_at ||
+      original.updated_at !== original.created_at)
+    throw Error("Comment was not an unedited creation");
+  async function get(path) {
+    try {
+      const response = await fetcher("https://api.github.com/repos/" + REPOSITORY + path, {
+        headers: {Authorization:"Bearer "+token,Accept:"application/vnd.github+json",
+          "X-GitHub-Api-Version":"2022-11-28"},
+        redirect:"error",signal:AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw Error("Unavailable");
+      return await response.json();
+    } catch {
+      throw Error("Unable to verify live OPS comment or Issue");
+    }
+  }
+  const issue = await get("/issues/" + ISSUE);
+  if (issue?.number !== ISSUE || issue.state !== "open" || issue.pull_request != null)
+    throw Error("Control Issue closed or invalid");
+  const comment = await get("/issues/comments/" + original.id);
+  if (comment?.id !== original.id || comment.user?.id !== original.user.id ||
+      comment.user?.type !== "User" || typeof comment.user.login !== "string" ||
+      comment.user.login.toLowerCase() !== original.user.login.toLowerCase() ||
+      comment.body !== original.body ||
+      comment.issue_url !== "https://api.github.com/repos/"+REPOSITORY+"/issues/"+ISSUE ||
+      comment.created_at !== original.created_at || comment.updated_at !== original.created_at)
+    throw Error("Comment deleted, edited or not in control Issue");
+}

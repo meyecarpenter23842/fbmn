@@ -40,18 +40,31 @@ BEGIN
        AND has_column_privilege(reader,identity_oid,a.attnum,'SELECT')) THEN
     RAISE EXCEPTION 'Unexpected Auth column access';
   END IF;
+  -- All non-system namespaces, including public, extension schemas and future schemas.
+  -- PostgreSQL reserves pg_* names for system schemas; do not exclude public.
+  IF has_database_privilege(reader,current_database(),'CREATE')
+    OR EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+      AND has_schema_privilege(reader,n.oid,'CREATE')) THEN
+    RAISE EXCEPTION 'Unexpected persistent object creation privilege';
+  END IF;
   IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname IN ('neon_auth','fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook')
+      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
         AND c.relkind IN ('r','p','v','m','f') AND
-        ((c.oid<>identity_oid AND has_any_column_privilege(reader,c.oid,'SELECT'))
-         OR has_table_privilege(reader,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
-         OR has_any_column_privilege(reader,c.oid,'INSERT,UPDATE'))) THEN
-    RAISE EXCEPTION 'Unexpected business/Auth data privileges';
+        ((c.oid<>identity_oid AND
+          (has_table_privilege(reader,c.oid,'SELECT') OR has_any_column_privilege(reader,c.oid,'SELECT')))
+         OR has_table_privilege(reader,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+         OR has_any_column_privilege(reader,c.oid,'INSERT,UPDATE,REFERENCES'))) THEN
+    RAISE EXCEPTION 'Unexpected non-system relation privileges';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind='S'
+        AND has_sequence_privilege(reader,c.oid,'SELECT,USAGE,UPDATE')) THEN
+    RAISE EXCEPTION 'Unexpected non-system sequence privileges';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-      WHERE n.nspname IN ('neon_auth','fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook')
+      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
         AND has_schema_privilege(reader,n.oid,'USAGE') AND has_function_privilege(reader,p.oid,'EXECUTE')) THEN
-    RAISE EXCEPTION 'Unexpected callable business/Auth routines';
+    RAISE EXCEPTION 'Unexpected callable non-system routines';
   END IF;
 END
 $verify$;

@@ -12,6 +12,7 @@ permissions:
 jobs:
   authorize:
     if: >-
+      github.run_attempt == '1' &&
       github.repository == 'meyecarpenter23842/fbmn' &&
       github.event.issue.number == 131 &&
       github.event.issue.pull_request == null &&

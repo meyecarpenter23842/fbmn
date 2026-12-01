@@ -53,3 +53,8 @@ Live Neon inventory 01/12/2026 confirmed 4 dependent functions and exact metadat
 
 ## Encrypted R2 rehearsal backup
 Draft local backup script/systemd unit/timer and restoration checklist under backend/postgresql/backup/ . Encrypt directly with age public recipient, upload only ciphertext, verify by read-back SHA256. No credentials or age private key committed. Installation, one live rehearsal upload, restore and daily scheduling still pending. See backend/postgresql/backup/README.md.
+
+## Codex P2 fixes — 01/12/2026
+- DB reads and releases re-fetch the open Issue and original comment ID from live GitHub before using protected credentials, verify identity/body/issue and exact original timestamps; edited/deleted comments fail closed. Release also repeats this check after CI/upstream verification.
+- Both OPS workflows and their authorization scripts reject all GitHub reruns (GITHUB_RUN_ATTEMPT must be 1); retry by posting a fresh command, not rerunning a completed or failed job. This also applies to rechecks in the same first attempt.
+- Auth reader preflight checks ALL non-system schemas, including public and future schemas, for relation/column grants, sequences, callable routines and persistent CREATE privileges. Read-only catalog scan on source Neon on 01/12/2026 found no PUBLIC data/sequence grants, PUBLIC schema CREATE, or PUBLIC callable routines across all currently visible non-system schemas. The actual role creation/ACL checks are still pending approved SQL execution; future grants must be independently audited. No source privilege was changed.

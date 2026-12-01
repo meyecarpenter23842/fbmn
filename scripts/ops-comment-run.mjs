@@ -2,10 +2,11 @@
 import {readFileSync,appendFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {authorizeOpsComment} from "./authorize-ops-comment.mjs";
+import {authorizeOpsComment,verifyLiveOpsComment} from "./authorize-ops-comment.mjs";
 import {sanitizeOpsReport} from "../backend/admin-api/ops-report.mjs";
 
 export async function currentIntent(env,event,fetcher=fetch) {
+  if (env.GITHUB_RUN_ATTEMPT !== "1") throw Error("Rerun denied; submit a fresh Issue comment");
   const intent = await authorizeOpsComment(event,env.GITHUB_REPOSITORY,env.GH_TOKEN,fetcher);
   if (intent.kind !== "db-read" || intent.target !== "rehearsal")
     throw Error("Only rehearsal diagnostics are active in this phase");
@@ -17,6 +18,7 @@ export async function currentIntent(env,event,fetcher=fetch) {
   if (!response.ok || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA || "") ||
       (await response.json()).object?.sha !== env.GITHUB_SHA)
     throw Error("Trusted main changed; submit a new command");
+  await verifyLiveOpsComment(event,env.GITHUB_REPOSITORY,env.GH_TOKEN,fetcher);
   return intent;
 }
 export async function fetchOpsReport(env,check,fetcher=fetch) {
