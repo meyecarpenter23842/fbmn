@@ -9,8 +9,9 @@ DECLARE
  bad int;
  x record;
 BEGIN
- IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres' THEN
-   RAISE EXCEPTION 'Rehearsal postgres only';
+ IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres' OR
+    current_setting('server_version_num')::int<>180007 THEN
+   RAISE EXCEPTION 'Rehearsal PostgreSQL 18.7 postgres only';
  END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r AND NOT rolcanlogin AND NOT rolsuper
    AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)

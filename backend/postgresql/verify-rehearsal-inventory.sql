@@ -8,7 +8,7 @@ SET LOCAL statement_timeout='15s';
 DO $guard$
 BEGIN
   IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres'
-      OR current_setting('server_version_num')::int<180007 THEN
+      OR current_setting('server_version_num')::int<>180007 THEN
     RAISE EXCEPTION 'Wrong target, role or PostgreSQL version';
   END IF;
 END

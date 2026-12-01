@@ -67,6 +67,12 @@ jobs:
           test "$(grep -Fc 'Schema drift ' "$output")" -eq 39
           if grep -Eq 'record .* is not assigned yet|column reference .* is ambiguous' "$output"; then exit 1; fi
           echo 'PostgreSQL 18.7 fingerprint runtime negative test PASS'
+          # Diagnostics on the same isolated empty database must report all 691 missing constraints.
+          docker exec -i "$name" psql -X -qAt -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/diagnose-rehearsal-constraint-drift.sql > "$output"
+          test "$(wc -l < "$output")" -eq 50
+          test "$(grep -Ec '^691\|' "$output")" -eq 50
+          test "$(grep -Fc '|missing|' "$output")" -eq 50
+          echo 'PostgreSQL constraint diagnostics runtime test PASS'
       - name: Build Next.js
         run: npm run build
         env:

@@ -6,6 +6,7 @@ test("VPS acceptance is rehearsal-only and verifies structural counts without mo
  const s=read("verify-rehearsal-inventory.sql");
  assert.match(s,/BEGIN READ ONLY;/);
  assert.match(s,/current_database\(\)<>'fbmn_rehearsal'/);
+ assert.match(s,/current_setting\('server_version_num'\)::int<>180007/);
  assert.match(s,/k\.convalidated/);
  assert.match(s,/('fbmn_catalog_private',46,0,14,17,0,0)/);
  assert.match(s,/IS DISTINCT FROM/);
@@ -63,6 +64,8 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/pg_type/);
  assert.match(s,/obj\|\| E'\\t'\|\|def/);
  assert.match(s,/md5\(string_agg/);
+ assert.match(s,/ORDER BY obj COLLATE "C",def COLLATE "C"/);
+ assert.match(s,/current_setting\('server_version_num'\)::int<>180007/);
  assert.match(s,/FULL OUTER JOIN actual a USING \(schema_name,kind\)/);
  assert.match(s,/IS DISTINCT FROM/);
  assert.match(s,/RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot/);
@@ -85,6 +88,7 @@ test("CEO ACL acceptance compares both expected and excess effective privileges 
  const s=read("verify-rehearsal-ceo-acl.sql");
  assert.match(s,/BEGIN READ ONLY;/);
  assert.match(s,/NOT rolcanlogin/);
+ assert.match(s,/current_setting\('server_version_num'\)::int<>180007/);
  assert.match(s,/SELECT \* FROM expected EXCEPT SELECT \* FROM actual/);
  assert.match(s,/SELECT \* FROM actual EXCEPT SELECT \* FROM expected/);
  assert.match(s,/ceo_ads_audit_id_seq/);
@@ -99,4 +103,19 @@ test("diagnostic role bootstrap rejects unexpected effective data and routine ri
  assert.match(s,/Diagnostic role has sequence privileges/);
  assert.match(s,/p\.oid NOT IN \('fbmn_ops.counts\(\)'::regprocedure,'fbmn_ops.session_summary\(\)'::regprocedure\)/);
  assert.ok(s.indexOf("DO $verify$")<s.indexOf("COMMIT;"));
+});
+
+test("constraint drift diagnostics compare individual source objects and run read-only",()=>{
+ const s=read("diagnose-rehearsal-constraint-drift.sql");
+ assert.match(s,/BEGIN READ ONLY;/);
+ assert.match(s,/current_setting\('server_version_num'\)::int<>180007/);
+ assert.match(s,/FULL OUTER JOIN actual a USING \(schema_name,obj\)/);
+ assert.match(s,/e\.definition_md5 IS DISTINCT FROM a\.definition_md5/);
+ assert.match(s,/LIMIT 50;/);
+ assert.match(s,/ROLLBACK;/);
+ const rows=s.split("\n").filter(line=>/^ \('fbmn_(catalog|catalog_private)','.*','[a-f0-9]{32}'\),?$/.test(line));
+ assert.equal(rows.length,691);
+ assert.equal(rows.filter(line=>line.startsWith(" ('fbmn_catalog',")).length,94);
+ assert.equal(rows.filter(line=>line.startsWith(" ('fbmn_catalog_private',")).length,597);
+ assert.equal(new Set(rows).size,691);
 });

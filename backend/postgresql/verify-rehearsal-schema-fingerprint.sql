@@ -17,7 +17,7 @@ DO $fingerprint$
 DECLARE v_schema_drift record; v_mismatch_count int := 0;
 BEGIN
  IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres' OR
-    current_setting('server_version_num')::int<180007 THEN
+    current_setting('server_version_num')::int<>180007 THEN
    RAISE EXCEPTION 'Wrong rehearsal database, postgres role, or PostgreSQL version';
  END IF;
  FOR v_schema_drift IN
@@ -90,7 +90,7 @@ WITH ns AS (
  jsonb_build_object('kind',t.typtype,'owner',pg_get_userbyid(t.typowner),'base',CASE WHEN t.typbasetype<>0 THEN format_type(t.typbasetype,t.typtypmod) END,'default',t.typdefault,'notnull',t.typnotnull,'enum_labels',(SELECT jsonb_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid),'range_subtype',(SELECT format_type(r.rngsubtype,NULL) FROM pg_range r WHERE r.rngtypid=t.oid))::text
  FROM pg_type t JOIN ns n ON n.oid=t.typnamespace WHERE t.typtype IN ('e','d','r','m') OR (t.typtype='c' AND EXISTS (SELECT 1 FROM pg_class cc WHERE cc.oid=t.typrelid AND cc.relkind='c'))
 ), actual AS (
- SELECT schema_name,kind,count(*)::int AS object_count,md5(string_agg(obj|| E'\t'||def,E'\n' ORDER BY obj)) AS definition_md5
+ SELECT schema_name,kind,count(*)::int AS object_count,md5(string_agg(obj|| E'\t'||def,E'\n' ORDER BY obj COLLATE "C",def COLLATE "C")) AS definition_md5
  FROM objects GROUP BY schema_name,kind
 ), expected(schema_name,kind,object_count,definition_md5) AS (
  VALUES
