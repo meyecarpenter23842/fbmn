@@ -455,3 +455,5 @@ Thứ tự mới trước DL8: DL11A (Header một hàng, logo giữa 3+3 tab, t
 **DB02/DB04 — Bảng giá riêng slice 07:** 7 bảng managed-price, pricebook và chứng từ được port với amount_vnd INTEGER 64-bit, numeric VAT TEXT, ngày hiệu lực và kiểm tra kênh/cấp duyệt; rehearsal 53/84, còn 31. Chưa chuyển giá NET production.
 
 **DB02/DB05 — Slice 08:** thêm 6 bảng contact, outsourcing, chatbot/nhật ký với hợp đồng kiểu dữ liệu và JSON. Tổng rehearsal 59/84, còn 25. Giữ nguyên Neon Auth, chưa deploy/import.
+
+**DB02/DB05 — CMS/catalogue slice 09:** 11 bảng CMS, hình ảnh, PDF, reader settings/audit; chỉ schema và test offline. Tổng 70/84 bảng, 14 bảng còn lại, chưa bật production.

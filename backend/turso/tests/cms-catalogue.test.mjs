@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {createClient} from "@libsql/client";
+const ddl=await readFile(new URL("../migrations/009-cms-catalogue.sql",import.meta.url),"utf8");
+test("eleven CMS/catalogue tables enforce media, approval, PDF and viewer contracts",async t=>{
+ const db=createClient({url:"file::memory:",intMode:"bigint"});t.after(()=>db.close());await db.executeMultiple(ddl);
+ assert.equal((await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'fbmn_catalog_private__cms_%' OR name LIKE 'fbmn_catalog_private__website_catalogue_%')")).rows.length,11);
+ const book="12345678-1234-4123-8123-123456789abc",asset="12345678-1234-4123-8123-123456789abd";
+ await db.execute({sql:"INSERT INTO fbmn_catalog_private__website_catalogue_books(id,title,created_by,updated_by) VALUES(?,?,?,?)",args:[book,"Catalogue Futurebook","owner","owner"]});
+ await assert.rejects(db.execute({sql:"INSERT INTO fbmn_catalog_private__website_catalogue_pdfs(book_id,r2_key,byte_size,file_sha256,visible,download_enabled,uploaded_by) VALUES(?,?,?,?,?,?,?)",args:[book,"books/"+book+"/pdf/"+asset+".pdf",1024,"a".repeat(64),0,1,"owner"]}));
+ await db.execute({sql:"INSERT INTO fbmn_catalog_private__website_catalogue_pdfs(book_id,r2_key,byte_size,file_sha256,visible,download_enabled,uploaded_by) VALUES(?,?,?,?,?,?,?)",args:[book,"books/"+book+"/pdf/"+asset+".pdf",1024,"a".repeat(64),1,0,"owner"]});
+ await db.execute("INSERT INTO fbmn_catalog_private__website_catalogue_viewer_settings(updated_by) VALUES('owner')");
+ assert.equal((await db.execute("SELECT shadow_opacity FROM fbmn_catalog_private__website_catalogue_viewer_settings")).rows[0].shadow_opacity,"0.26");
+ await assert.rejects(db.execute("UPDATE fbmn_catalog_private__website_catalogue_viewer_settings SET shadow_opacity='0.60'"));
+ await db.execute({sql:"INSERT INTO fbmn_catalog_private__cms_entries(kind,slug,title,created_by,updated_by) VALUES(?,?,?,?,?)",args:["banner","home-banner","Banner trang chủ","owner","owner"]});
+ const entry=(await db.execute("SELECT id FROM fbmn_catalog_private__cms_entries")).rows[0].id;
+ await db.execute({sql:"INSERT INTO fbmn_catalog_private__cms_banner_settings(entry_id) VALUES(?)",args:[entry]});
+ await assert.rejects(db.execute({sql:"UPDATE fbmn_catalog_private__cms_banner_settings SET slide_order=? WHERE entry_id=?",args:["[1,1,2,3,4]",entry]}));
+ await assert.rejects(db.execute({sql:"UPDATE fbmn_catalog_private__cms_entries SET status='published' WHERE id=?",args:[entry]}));
+ await assert.rejects(db.execute({sql:"UPDATE fbmn_catalog_private__cms_entries SET channel_targets=? WHERE id=?",args:['["unknown"]',entry]}));
+ await assert.rejects(db.execute({sql:"INSERT INTO fbmn_catalog_private__cms_banner_slide_media(entry_id,slide_no,device,r2_key,width,height,file_sha256,uploaded_by) VALUES(?,?,?,?,?,?,?,?)",args:[entry,1,"desktop","cms/test.webp",500,500,"a".repeat(64),"owner"]}));
+});

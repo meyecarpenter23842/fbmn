@@ -102,3 +102,7 @@ Explicit `seo-repository.mjs` preserves Admin request validation, pagination, re
 ## DB02/DB05 — contact, outsourcing and chatbot slice 08
 
 `migrations/008-contact-chatbot.sql` reviews six private intake/audit/chatbot config schemas, including consent timestamps, approved province and customer-group values, array element type+allowlists, revision checks and JSON object config. Reviewed 59/84 DDLs (25 remain). Privacy, request retention/expiry, audit updates, source timestamp and live route rewrites still require tests. No database or production change.
+
+## DB02/DB05 — CMS and Website catalogue slice 09
+
+`migrations/009-cms-catalogue.sql` contains 11 source-reviewed CMS/banner/slide media and Website catalogue/PDF/viewer/audit tables. Preserve R2 pointers (not binary blobs), channel/multi-slide guard checks, publication approvals and PDF visibility. Numeric viewer shadow opacity remains exact scale-two TEXT. Public media URL format, UTC microseconds, payload validation and status publication SQL views still require application parity before runtime activation. Reviewed 70/84 DDLs; 14 remain. No production data or deployment.
