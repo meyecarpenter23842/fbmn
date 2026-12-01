@@ -261,6 +261,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2 # verify rehearsal PR head and merge-tree identity
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -271,6 +272,37 @@ jobs:
       - name: Bundle Worker without deploying
         run: npx --no-install wrangler deploy --dry-run --outdir ../../.tmp-worker-bundle
         working-directory: backend/public-api
+      - name: Bundle isolated rehearsal Public HTTP Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.http-rehearsal.jsonc --outdir ../../.tmp-public-http-rehearsal-bundle
+        working-directory: backend/public-api
+      - name: Publish exact PR 132 rehearsal Public HTTP bundle (no deploy)
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.repository == 'meyecarpenter23842/fbmn' &&
+          github.event.pull_request.number == 132 &&
+          github.event.pull_request.head.repo.full_name == 'meyecarpenter23842/fbmn' &&
+          github.event.pull_request.head.ref == 'db/postgresql-vps-migration'
+        env:
+          REVIEWED_HEAD_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        working-directory: backend/public-api
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^2)" = "$REVIEWED_HEAD_CANDIDATE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$REVIEWED_HEAD_CANDIDATE^{tree}")"
+          dir="../../.tmp-public-http-rehearsal-bundle"
+          mapfile -t modules < <(find "$dir" -type f \( -name '*.js' -o -name '*.mjs' \) -print)
+          test "${#modules[@]}" -eq 1
+          test "$(find "$dir" -type f ! -name '*.js' ! -name '*.mjs' ! -name '*.map' ! -name 'README.md' | wc -l)" -eq 0
+          file="${modules[0]}"
+          bytes="$(wc -c < "$file")"
+          test "$bytes" -gt 0 && test "$bytes" -lt 1000000
+          digest="$(sha256sum "$file" | cut -d' ' -f1)"
+          prefix="FBMN_REHEARSAL_PUBLIC"
+          printf '%s_HEAD=%s\n%s_BYTES=%s\n%s_SHA256=%s\n' "$prefix" "$REVIEWED_HEAD_CANDIDATE" "$prefix" "$bytes" "$prefix" "$digest"
+          printf '%s_BUNDLE_START\n' "$prefix"
+          gzip -n -c -9 "$file" | base64 -w0 | fold -w 3500 | sed "s/^/${prefix}_GZIP_B64:/"
+          printf '\n%s_BUNDLE_END\n' "$prefix"
       - name: Publish reviewed public bundle handoff (main only; no deploy)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
@@ -316,6 +348,9 @@ jobs:
       - name: Bundle isolated rehearsal OPS Worker without deploying
         run: npx --no-install wrangler deploy --dry-run --config wrangler.ops-rehearsal.jsonc --outdir ../../.tmp-ops-worker-bundle
         working-directory: backend/admin-api
+      - name: Bundle isolated rehearsal Admin HTTP Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.http-rehearsal.jsonc --outdir ../../.tmp-admin-http-rehearsal-bundle
+        working-directory: backend/admin-api
       - name: Publish exact PR 132 rehearsal Worker bundles (no deploy)
         if: >-
           github.event_name == 'pull_request' &&
@@ -333,9 +368,10 @@ jobs:
           # from the actual PR head to which the later Codex review will apply.
           test "$(git rev-parse HEAD^2)" = "$REVIEWED_HEAD_CANDIDATE"
           test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$REVIEWED_HEAD_CANDIDATE^{tree}")"
-          for target in ceo ops; do
+          for target in ceo ops admin; do
             dir="../../.tmp-$target-db-worker-bundle"
             if [[ "$target" == ops ]]; then dir="../../.tmp-ops-worker-bundle"; fi
+            if [[ "$target" == admin ]]; then dir="../../.tmp-admin-http-rehearsal-bundle"; fi
             mapfile -t modules < <(find "$dir" -type f \( -name '*.js' -o -name '*.mjs' \) -print)
             test "${#modules[@]}" -eq 1
             test "$(find "$dir" -type f ! -name '*.js' ! -name '*.mjs' ! -name '*.map' ! -name 'README.md' | wc -l)" -eq 0
