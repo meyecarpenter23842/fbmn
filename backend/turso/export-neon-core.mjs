@@ -63,7 +63,8 @@ export async function exportNeon(client,source) {
     const meta = await client.query("SELECT current_database() AS database, current_user AS runtime_role");
     if (meta.rows[0]?.database !== source.database) throw new Error("database_identity_mismatch");
     const tables = (await client.query(TABLES)).rows;
-    if (source.expected_tables) assertTableInventory(tables,source.expected_tables);
+    // Both supported export paths must enforce the reviewed production inventory.
+    assertTableInventory(tables);
     if (!tables.some(t => t.schema_name.startsWith("fbmn_")))
       throw new Error("No FBMN tables found; refusing wrong source");
     const [objects, constraints, indexes] = await Promise.all([
