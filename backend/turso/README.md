@@ -44,4 +44,16 @@ The encrypted backup retains all accessible non-system schemas including `neon_a
 
 Export uses ISO/YMD and UTC PostgreSQL settings and raw text parsers for scalar DATE, timestamp/timestamptz, numeric and JSON/JSONB, preserving calendar dates, microseconds and exact scalar numeric/JSON text. Snapshot format v2 is required for landing import. Version 1 archives remain decryptable/verifiable for backup inspection, but must be re-exported from PostgreSQL before Turso import: legacy JSON values may have lost numeric precision or conflated JSON null with SQL NULL, and timestamps may have lost precision. Non-null JSON/JSONB cells require the raw `pg_json` tag; legacy JS values are rejected before any target transaction. Arrays, domains and final schema semantics still require live inventory and parity verification.
 
-Landing import uses one interactive write transaction for target emptiness, DDL, batches, counts and manifest, rolling back on failures. The manifest records source checksums, **not** independently calculated destination checksums. If a commit acknowledgement is lost, inspect target counts/manifest privately before retry; do not delete existing tables to force an import. Confirm the target is authorized and empty before configuring `FBMN_LANDING_CONFIRM=fbmn-production`. Do not import production data until backup and review gates are met. Remote transaction duration/limits, full data parity, FK/constraints and final schema remain unverified.
+Landing import uses one interactive write transaction for target emptiness, DDL, batches, counts and manifest, rolling back on failures. The manifest records the original snapshot checksum plus independent SHA-256 digests of expected converted landing rows and actual target readback rows. The latter two are order-independent multisets with typed scalar values and preserve duplicate multiplicity. A mismatch rolls back the entire transaction; these checks certify landing representation, not final application schema parity. If a commit acknowledgement is lost, inspect target counts/manifest privately before retry; do not delete existing tables to force an import. Confirm the target is authorized and empty before configuring `FBMN_LANDING_CONFIRM=fbmn-production`. Do not import production data until backup and review gates are met. Remote transaction duration/limits, full data parity, FK/constraints and final schema remain unverified.
+
+## Windows secure operator (read-only)
+
+From the reviewed checkout on the Owner's trusted Windows machine, run:
+
+```powershell
+powershell -NoProfile -File .\backend\turso\run-secure-backup.ps1 -CheckTurso
+```
+
+The script installs dependencies, requests missing credentials with hidden input, exports the encrypted file outside the Git checkout, verifies the encrypted file, and optionally checks Turso using SELECT only. Existing process variables are restored on exit. Keep the passphrase in a separate password manager; restrict the backup folder to the Owner's OS account and copy the encrypted file to approved independent storage. It does not import, deploy, or modify production. Cloudflare Worker Secrets cannot be read back into the script; configure credentials through the trusted terminal/secret manager. A native encrypted pg_dump and restore test remain additional recovery gates.
+
+The separate `npm run preflight:turso` command uses the same target validation and prints only connection status and object count, not credentials or business data.

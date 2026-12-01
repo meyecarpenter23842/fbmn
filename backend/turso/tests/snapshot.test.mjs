@@ -50,7 +50,7 @@ test("offline inventory detects unsafe PostgreSQL-only constructs",()=>{
   assert.equal(hits.advisory_locks,1);
 });
 
-import { sqliteType,sqliteValue,prepareLandingTable,importLanding } from "../import-landing.mjs";
+import { sqliteType,sqliteValue,prepareLandingTable,importLanding,landingChecksum,tursoTargetConfig } from "../import-landing.mjs";
 
 test("SQLite landing data preserves IDs and precise monetary amounts",()=>{
   assert.equal(sqliteType("numeric(12,2)"),"TEXT");
@@ -91,9 +91,10 @@ const exampleTable=(schema,name,values)=>({
 
 // Transaction double records staged statements separately from committed ones.
 // Real libSQL remote transaction behavior is also a release gate.
-function transactionDouble({failBatch=false,nonempty=false}={}) {
+function transactionDouble({failBatch=false,nonempty=false,corruptReadback=false}={}) {
   const state={opened:0,staged:[],committed:[],rolledBack:false,closed:false};
   let inserted=0;
+  let currentRows=[];
   const db={async transaction(mode){
     assert.equal(mode,"write");
     state.opened++;
@@ -104,13 +105,20 @@ function transactionDouble({failBatch=false,nonempty=false}={}) {
         if(sql.startsWith("SELECT name FROM sqlite_master"))
           return {rows:nonempty?[{name:"existing"}]:[]};
         if(sql.startsWith("SELECT count(*)"))return {rows:[{n:inserted}]};
-        if(sql.startsWith("CREATE TABLE \"fbmn_import__"))inserted=0;
+        if(sql.startsWith("SELECT ") && sql.includes(" ORDER BY ")) {
+          const [limit,offset]=stmt.args;
+          const rows=currentRows.slice(offset,offset+limit).map(row=>[...row]);
+          if(corruptReadback && rows.length)rows[0][0]="corrupt";
+          return {rows};
+        }
+        if(sql.startsWith("CREATE TABLE \"fbmn_import__")){inserted=0;currentRows=[];}
         state.staged.push(stmt);
         return {rows:[]};
       },
       async batch(stmts){
         state.staged.push(...stmts);
         inserted+=stmts.length;
+        currentRows.push(...stmts.map(stmt=>stmt.args));
         if(failBatch)throw new Error("simulated interrupted batch");
       },
       async commit(){state.committed.push(...state.staged);state.staged.length=0;state.closed=true;},
@@ -209,4 +217,40 @@ test("lossy JSON in a current snapshot aborts before any target transaction",asy
   await assert.rejects(importLanding(db,data),/JSON requires lossless pg_json/);
   assert.equal(state.opened,0);
   assert.deepEqual(state.committed,[]);
+});
+
+test("landing checksum is order-independent, preserves duplicates and typed values",()=>{
+  const columns=[{pg_type:"text"},{pg_type:"bigint"},{pg_type:"jsonb"},{pg_type:"bytea"}];
+  const a=["001",9223372036854775807n,"null",Buffer.from([0,255])];
+  const b=["001",9223372036854775806n,null,new Uint8Array([0,255])];
+  assert.equal(landingChecksum(columns,[a,b]),landingChecksum(columns,[b,a]));
+  assert.notEqual(landingChecksum(columns,[a,b]),landingChecksum(columns,[a,a]));
+  assert.notEqual(landingChecksum(columns,[a]),landingChecksum(columns,[a,a]));
+  assert.notEqual(landingChecksum(columns,[a]),landingChecksum(columns,[["1",a[1],a[2],a[3]]]));
+  assert.throws(()=>landingChecksum(columns,[["001",9007199254740992,"null",a[3]]]),/Invalid target integer/);
+});
+test("destination corruption with identical row count rolls back entire import",async()=>{
+  const {db,state}=transactionDouble({corruptReadback:true});
+  await assert.rejects(importLanding(db,createSnapshot({},[
+    exampleTable("fbmn_catalog","products",["sku-001"])
+  ])),/destination checksum mismatch/);
+  assert.equal(state.rolledBack,true);
+  assert.deepEqual(state.committed,[]);
+});
+test("landing readback is paginated and manifest records destination checksum",async()=>{
+  const {db,state}=transactionDouble();
+  const rows=Array.from({length:123},(_,i)=>"sku-"+i);
+  await importLanding(db,createSnapshot({},[exampleTable("fbmn_catalog","products",rows)]));
+  const manifest=state.committed.find(x=>x?.sql?.startsWith("INSERT INTO fbmn_migration_landing"));
+  assert.equal(manifest.args[1],123);
+  assert.equal(manifest.args[3],manifest.args[4]);
+  assert.match(manifest.args[4],/^[a-f0-9]{64}$/);
+});
+test("Turso preflight accepts only configured FBMN libsql target and secret token",()=>{
+  const valid={TURSO_DATABASE_URL:"libsql://fbmn-production-example.turso.io",TURSO_AUTH_TOKEN:"synthetic"};
+  assert.equal(tursoTargetConfig(valid).url,valid.TURSO_DATABASE_URL);
+  for (const url of ["file:local.db","https://fbmn-production-example.turso.io",
+    "libsql://other-example.turso.io","libsql://fbmn-production-example.turso.io?token=x"])
+    assert.throws(()=>tursoTargetConfig({...valid,TURSO_DATABASE_URL:url}),/unexpected_turso_target/);
+  assert.throws(()=>tursoTargetConfig({...valid,TURSO_AUTH_TOKEN:""}),/missing_turso_configuration/);
 });
