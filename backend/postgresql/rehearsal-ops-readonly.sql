@@ -60,6 +60,37 @@ $fn$;
 ALTER FUNCTION fbmn_ops.session_summary() OWNER TO neondb_owner;
 REVOKE ALL ON FUNCTION fbmn_ops.session_summary() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fbmn_ops.session_summary() TO fbmn_ops_readonly;
+-- Fail closed before ever enabling LOGIN. This is a dedicated diagnostic role,
+-- with only the two explicitly reviewed aggregate routines callable.
+DO $verify$
+DECLARE r text := 'fbmn_ops_readonly';
+BEGIN
+ IF EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=r))
+    OR has_database_privilege(r,current_database(),'CREATE')
+    OR EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema'
+       AND has_schema_privilege(r,n.oid,'CREATE')) THEN
+   RAISE EXCEPTION 'Unexpected diagnostic role membership or CREATE privilege';
+ END IF;
+ IF EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m','f')
+     AND (has_table_privilege(r,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) THEN
+   RAISE EXCEPTION 'Diagnostic role has direct non-system table access';
+ END IF;
+ IF EXISTS(WITH seq AS MATERIALIZED (
+   SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind='S')
+   SELECT 1 FROM seq WHERE has_sequence_privilege(r,oid,'USAGE,SELECT,UPDATE')) THEN
+   RAISE EXCEPTION 'Diagnostic role has sequence privileges';
+ END IF;
+ IF EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema'
+      AND has_schema_privilege(r,n.oid,'USAGE') AND has_function_privilege(r,p.oid,'EXECUTE')
+      AND p.oid NOT IN ('fbmn_ops.counts()'::regprocedure,'fbmn_ops.session_summary()'::regprocedure)) THEN
+   RAISE EXCEPTION 'Diagnostic role has unexpected callable routine';
+ END IF;
+END
+$verify$;
 COMMIT;
 -- Before enabling LOGIN, verify no effective grants on any business/auth table,
 -- no public-schema CREATE, no executable unsafe SECURITY DEFINER functions.
