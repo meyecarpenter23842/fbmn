@@ -32,8 +32,16 @@ export function sqliteValue(encoded, pgType) {
   if (value === null) return null;
   const type = String(pgType).toLowerCase().trim();
   const affinity = sqliteType(type);
-  if (type.endsWith("[]") || type === "json" || type === "jsonb")
-    return JSON.stringify(value);
+  if (type === "json" || type === "jsonb")
+    return encoded[0] === "pg_json" ? value : JSON.stringify(value);
+  if (type.endsWith("[]")) return JSON.stringify(value);
+  if (type === "date") {
+    // Old snapshots that tagged DATE as timestamp may already have lost the
+    // calendar date. Fail closed; a fresh read-only export is required.
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+      throw new Error("DATE must be exported as YYYY-MM-DD");
+    return value;
+  }
   if (type === "boolean") {
     if (value !== true && value !== false) throw new Error("Invalid boolean");
     return value ? 1 : 0;
@@ -92,40 +100,67 @@ function configuration() {
   return { path, passphrase, url, authToken };
 }
 
+const BUSINESS_SCHEMAS = new Set([
+  "fbmn_admin", "fbmn_catalog", "fbmn_catalog_private", "fbmn_public", "futurebook"
+]);
+
 export async function importLanding(db, snapshot) {
   validateSnapshot(snapshot);
-  const existing = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1");
-  if (existing.rows.length) throw new Error("Target is not empty: refusing to modify");
-  const sourceTables = new Set();
+  const tables = [];
+  let auth_tables_excluded = 0;
+  // Complete scope/type validation before even opening a write transaction.
   for (const table of snapshot.tables) {
-    const name = landingName(table);
+    if (table.schema === "neon_auth") {
+      auth_tables_excluded++;
+      continue;
+    }
+    if (!BUSINESS_SCHEMAS.has(table.schema))
+      throw new Error("Unapproved source schema");
+    tables.push(table);
+  }
+  if (!tables.length) throw new Error("No approved business tables");
+  const sourceTables = new Set();
+  for (const table of tables) {
+    const name = landingName(table).toLowerCase();
     if (sourceTables.has(name)) throw new Error("Ambiguous target table name");
     sourceTables.add(name);
-    prepareLandingTable(table); // prevalidate all types before any writes
-    for (const row of table.rows) {
-      if (row.length !== table.columns.length) throw new Error("Invalid row");
+    prepareLandingTable(table);
+    for (const row of table.rows)
       row.forEach((cell,i) => sqliteValue(cell,table.columns[i].pg_type));
-    }
   }
-  await db.execute("CREATE TABLE fbmn_migration_landing (source_table TEXT PRIMARY KEY, row_count INTEGER NOT NULL, source_sha256 TEXT NOT NULL, completed_at TEXT NOT NULL, status TEXT NOT NULL)");
-  for (const table of snapshot.tables) {
-    const ddl = prepareLandingTable(table);
-    await db.execute(ddl.create);
-    for (let i=0;i<table.rows.length;i+=50) {
-      const batch = table.rows.slice(i,i+50).map(row => ({
-        sql: ddl.insert, args:row.map((cell,j) => sqliteValue(cell,table.columns[j].pg_type))
-      }));
-      await db.batch(batch,"write");
+
+  // BEGIN IMMEDIATE: check emptiness under the same write lock as all DDL,
+  // inserts and verification. A failed batch cannot leave partial tables.
+  const tx = await db.transaction("write");
+  try {
+    const existing = await tx.execute("SELECT name FROM sqlite_master WHERE substr(name,1,7) <> 'sqlite_' LIMIT 1");
+    if (existing.rows.length) throw new Error("Target is not empty: refusing to modify");
+    await tx.execute("CREATE TABLE fbmn_migration_landing (source_table TEXT PRIMARY KEY, row_count INTEGER NOT NULL, source_sha256 TEXT NOT NULL, completed_at TEXT NOT NULL, status TEXT NOT NULL)");
+    for (const table of tables) {
+      const ddl = prepareLandingTable(table);
+      await tx.execute(ddl.create);
+      for (let i=0;i<table.rows.length;i+=50) {
+        const batch = table.rows.slice(i,i+50).map(row => ({
+          sql: ddl.insert, args:row.map((cell,j) => sqliteValue(cell,table.columns[j].pg_type))
+        }));
+        await tx.batch(batch);
+      }
+      const count = await tx.execute("SELECT count(*) AS n FROM " + quoteIdentifier(ddl.name));
+      if (BigInt(count.rows[0].n) !== BigInt(table.row_count))
+        throw new Error("Import count mismatch");
+      await tx.execute({
+        sql:"INSERT INTO fbmn_migration_landing (source_table,row_count,source_sha256,completed_at,status) VALUES (?,?,?,?,?)",
+        args:[table.schema + "." + table.name,table.row_count,table.row_sha256,new Date().toISOString(),"landing_only"]
+      });
     }
-    const count = await db.execute("SELECT count(*) AS n FROM " + quoteIdentifier(ddl.name));
-    if (BigInt(count.rows[0].n) !== BigInt(table.row_count))
-      throw new Error("Import count mismatch");
-    await db.execute({
-      sql:"INSERT INTO fbmn_migration_landing (source_table,row_count,source_sha256,completed_at,status) VALUES (?,?,?,?,?)",
-      args:[table.schema + "." + table.name,table.row_count,table.row_sha256,new Date().toISOString(),"landing_only"]
-    });
+    await tx.commit();
+  } catch (error) {
+    if (!tx.closed) await tx.rollback().catch(() => {});
+    throw error;
+  } finally {
+    tx.close();
   }
-  return { tables: snapshot.tables.length, rows: snapshot.tables.reduce((sum,t) => sum+t.row_count,0), status:"landing_only" };
+  return { tables: tables.length, rows: tables.reduce((sum,t) => sum+t.row_count,0), auth_tables_excluded, status:"landing_only" };
 }
 
 async function main(){

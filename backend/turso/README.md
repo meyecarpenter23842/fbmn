@@ -4,7 +4,7 @@
 
 ## Why a straight connection-string change is unsafe
 
-Existing Workers use `pg` over Cloudflare Hyperdrive and PostgreSQL functions/views in schema namespaces. Managed Neon Auth and the Admin/CEO JWT verifier also depend on Neon. Turso/libSQL does not execute PL/pgSQL, PostgreSQL grants/functions, `pg_advisory_xact_lock`, PostgreSQL casts or role policies. Before cutover, replace those functions in server-side code and enforce public/private access at the API boundary. Port user identity and permissions separately. Do not alter or delete Neon until parity is verified.
+Existing Workers use `pg` over Cloudflare Hyperdrive and PostgreSQL functions/views in schema namespaces. Managed Neon Auth and the Admin/CEO JWT verifier also depend on Neon. Turso/libSQL does not execute PL/pgSQL, PostgreSQL grants/functions, `pg_advisory_xact_lock`, PostgreSQL casts or role policies. Before cutover, replace those functions in server-side code and enforce public/private access at the API boundary. Owner decision 01/12/2026: retain the existing Neon Auth endpoint, users, credentials, sessions and JWT/JWKS unchanged. Only migrate business permission mappings (including auth_subject and actor_subject) and enforce them from Turso. Do not alter or delete Neon until parity is verified.
 
 ## Already available (can run without Neon access)
 
@@ -17,7 +17,7 @@ node --test backend/turso/tests/*.test.mjs
 
 The audit counts blockers across source migrations. It does not claim that all migrations were applied on the live branch.
 
-## Once the original Neon production can be read
+## Read-only production backup (including Neon Auth)
 
 The exporter runs a **read-only, repeatable-read** PostgreSQL transaction and exports every accessible non-system table, column types, view/function definitions, indexes and constraints. Inaccessible table or query errors abort the export. Output contains sensitive customer/NET/Auth/marketing data, so it is **encrypted at rest** using AES-256-GCM with a passphrase-derived key, and created with 0600 permissions, refusing to overwrite any prior archive.
 
@@ -37,3 +37,11 @@ npm run verify -- /secure/backups/fbmn-neon-YYYYMMDD.enc.json
 Important: the `verify` command requires the *same* passphrase. Store the encrypted file and passphrase separately. Never commit them. This file is a snapshot **for offline migration preparation**, not a portable PostgreSQL `pg_dump` or instantly executable SQLite backup. For maximum recoverability, obtain a native `pg_dump -Fc` as a second backup if Neon access is restored.
 
 **Additional release gates:** audited SQLite schema/transactions, replacement for PostgreSQL functions/views/RBAC, fully working Auth, transformed schema data import, row count + data checksum parity, final writes freeze/delta, public/private boundary security tests, rollback and Owner-approved cutover. None of these gates are bypassed by a successful export.
+
+## Landing import scope (Owner decision 01/12/2026)
+
+The encrypted backup retains all accessible non-system schemas including `neon_auth`. The landing importer never writes that schema to Turso: it skips its tables, reports `auth_tables_excluded`, and rejects every schema outside the approved business allowlist (`fbmn_admin`, `fbmn_catalog`, `fbmn_catalog_private`, `fbmn_public`, `futurebook`) before target writes. A backup with only Auth tables is rejected. No identity credentials are moved to Turso.
+
+Export uses ISO/YMD and UTC PostgreSQL settings and raw text parsers for scalar DATE, timestamp/timestamptz, numeric and JSON/JSONB, preserving calendar dates, microseconds and exact scalar numeric/JSON text. Re-export earlier snapshots; DATE values previously encoded as JS timestamps are rejected rather than guessed. Arrays, domains and final schema semantics still require live inventory and parity verification.
+
+Landing import uses one interactive write transaction for target emptiness, DDL, batches, counts and manifest, rolling back on failures. The manifest records source checksums, **not** independently calculated destination checksums. If a commit acknowledgement is lost, inspect target counts/manifest privately before retry; do not delete existing tables to force an import. Confirm the target is authorized and empty before configuring `FBMN_LANDING_CONFIRM=fbmn-production`. Do not import production data until backup and review gates are met. Remote transaction duration/limits, full data parity, FK/constraints and final schema remain unverified.

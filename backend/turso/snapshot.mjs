@@ -12,7 +12,29 @@ export function quoteIdentifier(value) {
   return '"' + value.replaceAll('"', '""') + '"';
 }
 
-// Tagged values keep timestamp, binary data and int8 unambiguous; jsonb stays JSON.
+// Read raw PG date/time, numeric and JSON text instead of lossy JS Date/Number
+// conversions. Query-scoped parsers do not change the application's defaults.
+export function snapshotPgTypes(fallback) {
+  const rawOids = new Set([1082, 1114, 1184, 1700, 114, 3802]);
+  return {
+    getTypeParser(oid, format) {
+      return format !== "binary" && rawOids.has(oid)
+        ? value => value
+        : fallback(oid, format);
+    }
+  };
+}
+
+export function encodePgCell(value, typeOid) {
+  if (value !== null && (Number(typeOid) === 114 || Number(typeOid) === 3802)) {
+    if (typeof value !== "string") throw new Error("Expected raw PostgreSQL JSON");
+    JSON.parse(value); // validate without reserializing numeric tokens
+    return ["pg_json", value];
+  }
+  return encodeCell(value);
+}
+
+// Tagged values keep timestamps, binary data, int8 and raw PostgreSQL JSON unambiguous.
 export function encodeCell(value) {
   if (value === null || value === undefined) return ["null"];
   if (Buffer.isBuffer(value)) return ["bytea", value.toString("base64")];
@@ -40,6 +62,10 @@ export function decodeCell(cell) {
     case "int8":
       if (typeof data !== "string" || !/^-?\d+$/.test(data)) throw new Error("Invalid int8");
       return BigInt(data);
+    case "pg_json":
+      if (typeof data !== "string") throw new Error("Invalid PostgreSQL JSON");
+      JSON.parse(data);
+      return data;
     case "json": return data;
     default: throw new Error("Unknown cell encoding");
   }

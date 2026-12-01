@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { scanSql } from "../audit-postgres.mjs";
 import {
   quoteIdentifier,encodeCell,decodeCell,createSnapshot,validateSnapshot,
-  encryptSnapshot,decryptSnapshot
+  encryptSnapshot,decryptSnapshot,snapshotPgTypes,encodePgCell
 } from "../snapshot.mjs";
 
 test("identifier escaping disallows nul and escapes quotes",()=>{
@@ -50,7 +50,7 @@ test("offline inventory detects unsafe PostgreSQL-only constructs",()=>{
   assert.equal(hits.advisory_locks,1);
 });
 
-import { sqliteType,sqliteValue,prepareLandingTable } from "../import-landing.mjs";
+import { sqliteType,sqliteValue,prepareLandingTable,importLanding } from "../import-landing.mjs";
 
 test("SQLite landing data preserves IDs and precise monetary amounts",()=>{
   assert.equal(sqliteType("numeric(12,2)"),"TEXT");
@@ -67,4 +67,103 @@ test("SQLite landing uses isolated, schema-qualified table names",()=>{
   assert.equal(ddl.name,"fbmn_import__fbmn_catalog__skus");
   assert.match(ddl.create,/CREATE TABLE "fbmn_import__fbmn_catalog__skus"/);
   assert.match(ddl.insert,/VALUES \(\?,\?\)/);
+});
+
+test("PostgreSQL DATE and timestamp parsers preserve original text, including microseconds",()=>{
+  const parsers=snapshotPgTypes(()=>()=>{throw new Error("lossy default parser used");});
+  const date=parsers.getTypeParser(1082,"text")("2026-12-01");
+  assert.equal(sqliteValue(encodePgCell(date,1082),"date"),"2026-12-01");
+  const timestamp="2026-12-01 00:00:00.123456+00";
+  assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(1184,"text")(timestamp),1184),"timestamp with time zone"),timestamp);
+  assert.throws(()=>sqliteValue(encodeCell(new Date("2026-11-30T17:00:00Z")),"date"),/DATE must/);
+  assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(1700,"text")("12345678901234567890.01"),1700),"numeric"),"12345678901234567890.01");
+  const json='{"amount":12345678901234567890123456789,"nested":null}';
+  assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(3802,"text")(json),3802),"jsonb"),json);
+  assert.equal(sqliteValue(encodePgCell("null",114),"json"),"null");
+  assert.equal(sqliteValue(encodePgCell(null,114),"json"),null);
+  assert.equal(snapshotPgTypes((oid,format)=>v=>[oid,format,v]).getTypeParser(23,"text")("7")[0],23);
+});
+
+const exampleTable=(schema,name,values)=>({
+  schema,name,columns:[{name:"auth_subject",pg_type:"text"}],
+  rows:values.map(value=>[encodeCell(value)])
+});
+
+// Transaction double records staged statements separately from committed ones.
+// Real libSQL remote transaction behavior is also a release gate.
+function transactionDouble({failBatch=false,nonempty=false}={}) {
+  const state={opened:0,staged:[],committed:[],rolledBack:false,closed:false};
+  let inserted=0;
+  const db={async transaction(mode){
+    assert.equal(mode,"write");
+    state.opened++;
+    return {
+      get closed(){return state.closed;},
+      async execute(stmt){
+        const sql=typeof stmt==="string"?stmt:stmt.sql;
+        if(sql.startsWith("SELECT name FROM sqlite_master"))
+          return {rows:nonempty?[{name:"existing"}]:[]};
+        if(sql.startsWith("SELECT count(*)"))return {rows:[{n:inserted}]};
+        if(sql.startsWith("CREATE TABLE \"fbmn_import__"))inserted=0;
+        state.staged.push(stmt);
+        return {rows:[]};
+      },
+      async batch(stmts){
+        state.staged.push(...stmts);
+        inserted+=stmts.length;
+        if(failBatch)throw new Error("simulated interrupted batch");
+      },
+      async commit(){state.committed.push(...state.staged);state.staged.length=0;state.closed=true;},
+      async rollback(){state.staged.length=0;state.rolledBack=true;state.closed=true;},
+      close(){state.staged.length=0;state.closed=true;}
+    };
+  }};
+  return {db,state};
+}
+
+test("landing excludes Neon Auth entirely and retains RBAC subject IDs",async()=>{
+  const data=createSnapshot({},[
+    exampleTable("neon_auth","sessions",["synthetic-auth-only"]),
+    exampleTable("fbmn_admin","principals",["user-1"]),
+    exampleTable("fbmn_catalog","products",["sku-01"])
+  ]);
+  const {db,state}=transactionDouble();
+  assert.deepEqual(await importLanding(db,data),{tables:2,rows:2,auth_tables_excluded:1,status:"landing_only"});
+  const written=JSON.stringify(state.committed);
+  assert.doesNotMatch(written,/neon_auth|synthetic-auth-only/);
+  assert.match(written,/fbmn_admin__principals/);
+  assert.match(written,/user-1/);
+  assert.equal(data.tables.length,3); // backup remains complete
+});
+
+test("landing rejects unknown schema and Auth-only snapshot before any target transaction",async()=>{
+  for (const tables of [
+    [exampleTable("fbmn_admin","principals",["user-1"]),exampleTable("unexpected","other",["no"])],
+    [exampleTable("neon_auth","sessions",["no"])]
+  ]){
+    const {db,state}=transactionDouble();
+    await assert.rejects(importLanding(db,createSnapshot({},tables)),/Unapproved source schema|No approved business tables/);
+    assert.equal(state.opened,0);
+    assert.deepEqual(state.committed,[]);
+  }
+});
+
+test("landing rollback removes staged work when a batch fails",async()=>{
+  const {db,state}=transactionDouble({failBatch:true});
+  await assert.rejects(importLanding(db,createSnapshot({},[
+    exampleTable("fbmn_catalog","products",["sku-1"])
+  ])),/interrupted batch/);
+  assert.equal(state.rolledBack,true);
+  assert.equal(state.closed,true);
+  assert.deepEqual(state.committed,[]);
+  assert.deepEqual(state.staged,[]);
+});
+
+test("landing refuses nonempty target inside transaction without changing it",async()=>{
+  const {db,state}=transactionDouble({nonempty:true});
+  await assert.rejects(importLanding(db,createSnapshot({},[
+    exampleTable("fbmn_catalog","products",["sku-1"])
+  ])),/Target is not empty/);
+  assert.equal(state.rolledBack,true);
+  assert.deepEqual(state.committed,[]);
 });

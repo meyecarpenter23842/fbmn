@@ -3,11 +3,11 @@
  * Owner-authorized read-only Neon snapshot. No schema/data writes.
  * Output is AES-256-GCM encrypted; never commit the output or passphrase.
  */
-import { Client } from "pg";
+import { Client, types } from "pg";
 import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSnapshot, encodeCell, encryptSnapshot, quoteIdentifier, validateSnapshot } from "./snapshot.mjs";
+import { createSnapshot, encodePgCell, encryptSnapshot, quoteIdentifier, snapshotPgTypes, validateSnapshot } from "./snapshot.mjs";
 
 const TABLES = `
 SELECT n.nspname AS schema_name, c.relname AS table_name
@@ -77,6 +77,8 @@ function credentials() {
 export async function exportNeon(client) {
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
+    await client.query("SET LOCAL DateStyle TO 'ISO, YMD'");
+    await client.query("SET LOCAL TIME ZONE 'UTC'");
     const meta = await client.query("SELECT current_database() AS database, current_user AS runtime_role");
     const tables = (await client.query(TABLES)).rows;
     if (!tables.some(t => t.schema_name.startsWith("fbmn_")))
@@ -90,14 +92,15 @@ export async function exportNeon(client) {
       const columns = (await client.query(COLUMNS,[schema,name])).rows;
       const result = await client.query({
         text: "SELECT * FROM " + quoteIdentifier(schema) + "." + quoteIdentifier(name),
-        rowMode: "array"
+        rowMode: "array",
+        types: snapshotPgTypes((oid, format) => types.getTypeParser(oid, format))
       });
       if (result.fields.length !== columns.length ||
           result.fields.some((f,i) => f.name !== columns[i].name))
         throw new Error("Column mismatch for " + schema + "." + name);
       exported.push({
         schema,name,columns,
-        rows: result.rows.map(row => row.map(encodeCell))
+        rows: result.rows.map(row => row.map((value,i) => encodePgCell(value,columns[i].type_oid)))
       });
     }
     const snapshot = createSnapshot({
