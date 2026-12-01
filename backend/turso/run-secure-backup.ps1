@@ -4,7 +4,7 @@ param(
   [switch]$CheckTurso
 )
 $ErrorActionPreference = "Stop"
-$names = @("FBMN_NEON_EXPORT_URL","FBMN_EXPORT_PASSPHRASE","FBMN_EXPORT_PATH","TURSO_DATABASE_URL","TURSO_AUTH_TOKEN","CLOUDFLARE_ACCOUNT_ID")
+$names = @("FBMN_NEON_API_KEY","FBMN_NEON_EXPORT_URL","FBMN_EXPORT_PASSPHRASE","FBMN_EXPORT_PATH","TURSO_DATABASE_URL","TURSO_AUTH_TOKEN","CLOUDFLARE_ACCOUNT_ID")
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name,"Process") }
 function Get-HiddenValue([string]$name,[string]$prompt) {
@@ -31,7 +31,8 @@ try {
   Push-Location $PSScriptRoot
   $entered = $true
   # Install dependencies before prompting for any secrets.
-  Run-Checked "npm.cmd" @("install","--ignore-scripts","--no-package-lock","--no-audit","--no-fund")
+  Run-Checked "npm.cmd" @("install","--include=dev","--ignore-scripts","--no-package-lock","--no-audit","--no-fund")
+  $env:FBMN_NEON_API_KEY = Get-HiddenValue "FBMN_NEON_API_KEY" "Neon API key with permission to read FBMN project metadata (hidden)"
   $env:FBMN_NEON_EXPORT_URL = Get-HiddenValue "FBMN_NEON_EXPORT_URL" "Neon production direct connection URL (hidden)"
   $env:FBMN_EXPORT_PASSPHRASE = Get-HiddenValue "FBMN_EXPORT_PASSPHRASE" "Backup passphrase (store separately in password manager; hidden)"
   if ($env:FBMN_EXPORT_PASSPHRASE.Length -lt 16) { throw "Passphrase must contain at least 16 characters." }
@@ -40,7 +41,7 @@ try {
   Write-Host ("Verified local encrypted backup: "+$env:FBMN_EXPORT_PATH)
   # Only ciphertext leaves the trusted machine. Do not pass database credentials
   # or the decryption passphrase to the R2 CLI process.
-  foreach ($name in @("FBMN_NEON_EXPORT_URL","FBMN_EXPORT_PASSPHRASE","TURSO_DATABASE_URL","TURSO_AUTH_TOKEN")) {
+  foreach ($name in @("FBMN_NEON_API_KEY","FBMN_NEON_EXPORT_URL","FBMN_EXPORT_PASSPHRASE","TURSO_DATABASE_URL","TURSO_AUTH_TOKEN")) {
     [Environment]::SetEnvironmentVariable($name,$null,"Process")
   }
   $env:CLOUDFLARE_ACCOUNT_ID = "b6ea0f0aebc80950df1b4768c430c8df"
