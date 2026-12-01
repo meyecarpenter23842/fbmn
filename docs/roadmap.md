@@ -447,3 +447,5 @@ Thứ tự mới trước DL8: DL11A (Header một hàng, logo giữa 3+3 tab, t
 **DB02/DB04 — catalogue & Website settings slices 03–04:** nine catalogue + six settings/history tables; verified source defaults and C.UTF-8 collation. Preserve SKU text, UUID, exact decimal confidence, FK, partial/unique indexes and audit JSON. Capture encrypted source expression-index keys; final importer and runtime Unicode key equivalence still required. 25/84 table DDLs, 59 remaining. No live migration, no new runtime flag, no public/private boundary change.
 
 **DB04 — reviewed-schema rehearsal:** explicit 25-table loader, source index-key/identity sequence metadata, exact schema/row/checksum/FK verification and transaction rollback in isolated in-memory libSQL. No remote DB write or actual production backup/import. Final write freeze, 59 remaining DDLs and complete data/permission/API parity still required.
+
+**DB02/DB05 — Public slice 05 (01/12/2026):** port 8 bảng fbmn_public từ metadata đã xác minh, giữ FK/PK/UNIQUE và các guard. Rehearsal 33/84 DDL, 51 bảng còn lại; chưa chuyển views/API, chưa import/deploy, Neon Auth giữ nguyên.

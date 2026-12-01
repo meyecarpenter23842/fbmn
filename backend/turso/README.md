@@ -82,3 +82,7 @@ The shared exporter now captures business identity sequence states inside the en
 ## DB05 — SEO application path (not activated)
 
 Explicit `seo-repository.mjs` preserves Admin request validation, pagination, revision conflict, transactional audit and response fields. `FBMN_WEB_SEO_DB` defaults to `neon`. Selecting `turso` on both Admin and Public Workers requires the named private `WEB_SEO_GATEWAY` service binding to `WebSeoGateway`; only its fixed SEO projection is exposed, and Public continues to filter published catalogue/content and approved media through the existing read model. No arbitrary SQL, public Turso token, fallback after Turso error, schema seeds, UI change, or flag/binding change. The public publication model remains on Neon until its separate query port. Coordinate both flags and data freeze only after final import/parity and approval. Tests use isolated libSQL. This is one additional backend slice, not a completed cutover.
+
+## DB02/DB05 — public editorial slice 05
+
+`migrations/005-public-content.sql` ports all eight `fbmn_public` tables with the reviewed source columns/defaults/keys/FKs, guard checks, JSON text[] arrays and ASCII SKU casefolding. No public rows at snapshot inventory; no seeds. Reviewed rehearsal covers 33/84 business tables, 51 remain; 9 Neon Auth tables are never copied. Public view SQL, PostgreSQL regex parity, timezone normalization and all public writers still require implementation and tests before flags or production cutover.
