@@ -6,6 +6,7 @@ import {createSnapshot} from "../snapshot.mjs";
 import {EXPECTED_TABLES} from "../production-inventory.mjs";
 import {initializeReviewedSchema,loadReviewedBusiness,prepareReviewedBusiness,REVIEWED_TABLES} from "../reviewed-business-import.mjs";
 const inv=JSON.parse(await readFile(new URL("../business-inventory.json",import.meta.url),"utf8"));
+const expectedDefaults=JSON.parse(await readFile(new URL("../business-defaults.json",import.meta.url),"utf8")).expressions;
 const data={
  "fbmn_admin.channels":[{code:"public_web",label:"Website"}],
  "fbmn_admin.audit_events":[{id:"9007199254740993",auth_subject:"synthetic",action:"session.read",outcome:"allowed",created_at:"2026-12-01 01:00:00.123456+00"}],
@@ -18,12 +19,15 @@ const data={
 };
 const metadata={
  source:"neon-postgresql",project_id:inv.source.project_id,branch_id:inv.source.branch_id,endpoint_id:"synthetic",database:"neondb",
+ constraints:inv.tables.flatMap(t=>t.constraints.map(c=>({schema_name:t.schema,table_name:t.name,...c}))),
+ indexes:inv.tables.flatMap(t=>t.indexes.map(i=>({schema_name:t.schema,table_name:t.name,name:i.name,definition:i.definition}))),
  catalogue_index_keys:{skus:[{sku_cong_ty:"0001",fold_key:"0001"}],categories:[{id:"11111111-1111-4111-8111-111111111111",fold_key:"tập"},{id:"22222222-2222-4222-8222-222222222222",fold_key:"vở"}]},
  identity_sequences:inv.tables.flatMap(t=>t.columns.filter(c=>c.identity).map(c=>({schema_name:t.schema,table_name:t.name,column_name:c.name,increment:"1",cycle:false,last_value:t.schema==="fbmn_admin"&&t.name==="audit_events"?"9007199254740999":"1",is_called:t.schema==="fbmn_admin"&&t.name==="audit_events"})))
 };
 function fixture(overrides={}){
  const tables=inv.tables.map(t=>{
-   const columns=t.columns.map(c=>({name:c.name,pg_type:c.pg_type,required:c.not_null,identity:c.identity}));
+   const columns=t.columns.map(c=>({name:c.name,pg_type:c.pg_type,required:c.not_null,identity:c.identity,generated:c.generated,
+     default_sql:expectedDefaults[t.schema+"."+t.name+"."+c.name]??null}));
    const rows=(data[t.schema+"."+t.name]??[]).map(row=>columns.map(c=>{
      assert.ok(Object.hasOwn(row,c.name));
      const value=row[c.name];
@@ -73,4 +77,16 @@ test("rehearsal accepts newly verified rotated production branch, rejects unveri
  assert.throws(()=>prepareReviewedBusiness(fixture(rotated)),/reviewed_source_identity_mismatch/);
  assert.throws(()=>prepareReviewedBusiness(fixture({...rotated,production_branch_name:"preview",production_branch_verified:true})),/reviewed_source_identity_mismatch/);
  assert.equal(prepareReviewedBusiness(fixture({...rotated,production_branch_name:"production",production_branch_verified:true})).length,33);
+});
+
+test("source defaults, generated columns, CHECK/FK, and indexes must match reviewed PostgreSQL",()=>{
+ const cases=[
+  s=>{s.tables.find(t=>t.schema==="fbmn_admin"&&t.name==="audit_events").columns[4].default_sql="now() + interval '1 day'";},
+  s=>{s.tables.find(t=>t.schema==="fbmn_admin"&&t.name==="audit_events").columns[0].generated="s";},
+  s=>{s.metadata.constraints.find(c=>c.schema_name==="fbmn_catalog"&&c.table_name==="skus").definition+=" -- drift";},
+  s=>{s.metadata.indexes.find(c=>c.schema_name==="fbmn_catalog"&&c.table_name==="skus").definition+=" -- drift";},
+  s=>{s.metadata.constraints=s.metadata.constraints.filter(c=>!(c.schema_name==="fbmn_catalog"&&c.table_name==="skus"));},
+  s=>{s.metadata.indexes=s.metadata.indexes.filter(c=>!(c.schema_name==="fbmn_catalog"&&c.table_name==="skus"));}
+ ];
+ for(const change of cases){const s=fixture();change(s);assert.throws(()=>prepareReviewedBusiness(s),/source_schema_drift/);}
 });

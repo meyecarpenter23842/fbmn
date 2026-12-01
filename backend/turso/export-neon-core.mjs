@@ -15,6 +15,7 @@ const COLUMNS = `
 SELECT a.attname AS name, a.atttypid AS type_oid,
        pg_catalog.format_type(a.atttypid,a.atttypmod) AS pg_type,
        a.attnotnull AS required, a.attidentity AS identity,
+       a.attgenerated AS generated,
        pg_catalog.pg_get_expr(d.adbin,d.adrelid) AS default_sql
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_class c ON c.oid=a.attrelid

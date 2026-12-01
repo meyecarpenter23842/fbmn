@@ -86,3 +86,7 @@ Explicit `seo-repository.mjs` preserves Admin request validation, pagination, re
 ## DB02/DB05 — public editorial slice 05
 
 `migrations/005-public-content.sql` ports all eight `fbmn_public` tables with the reviewed source columns/defaults/keys/FKs, guard checks, JSON text[] arrays and ASCII SKU casefolding. No public rows at snapshot inventory; no seeds. Reviewed rehearsal covers 33/84 business tables, 51 remain; 9 Neon Auth tables are never copied. Public view SQL, PostgreSQL regex parity, timezone normalization and all public writers still require implementation and tests before flags or production cutover.
+
+## Reviewed source schema drift gate
+
+`business-defaults.json` contains only 227 PostgreSQL default SQL expressions captured read-only from the reviewed 718 business columns; it contains no data rows or Neon Auth values. Every rehearsal now compares source column order/type/not-null/identity/generated/default expression, plus exact constraint and index definitions against the pinned inventory before any Turso write. Any source drift requires an audited inventory/default/schema refresh and a fresh export; do not bypass the gate. This check does not replace public view/route parity, live DB freeze or release approval.

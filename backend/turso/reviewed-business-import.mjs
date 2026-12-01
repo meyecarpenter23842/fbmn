@@ -6,6 +6,10 @@ import {landingChecksum,sqliteValue} from "./import-landing.mjs";
 import {quoteIdentifier,validateSnapshot,SNAPSHOT_VERSION} from "./snapshot.mjs";
 
 const inventory=JSON.parse(await readFile(new URL("./business-inventory.json",import.meta.url),"utf8"));
+const defaults=JSON.parse(await readFile(new URL("./business-defaults.json",import.meta.url),"utf8"));
+if(defaults.source?.project_id!==inventory.source.project_id||
+   defaults.source?.inventory_branch_id!==inventory.source.branch_id)
+ throw Error("reviewed_default_baseline_mismatch");
 const reviewed=Object.freeze([
  ...["channels","principals","user01_permissions","principal_channels","principal_permissions","config_revisions","audit_events","user01_audit"].map(n=>"fbmn_admin."+n),
  ...["categories","families","import_batches","media_assets","skus","publications","sku_media","media_cleanup_jobs","audit_events"].map(n=>"fbmn_catalog."+n),
@@ -73,6 +77,21 @@ function highWater(s,rows,index){
  }
  return max;
 }
+function assertSourceContracts(snapshot,id,expected){
+ const meta=snapshot.metadata;
+ if(!Array.isArray(meta?.constraints)||!Array.isArray(meta?.indexes))fail("source_schema_drift");
+ const canonical=(items,fields)=>JSON.stringify(items.map(v=>fields.map(k=>v?.[k])).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+ const sourceConstraints=meta.constraints.filter(v=>v.schema_name===expected.schema&&v.table_name===expected.name);
+ const sourceIndexes=meta.indexes.filter(v=>v.schema_name===expected.schema&&v.table_name===expected.name);
+ if(canonical(sourceConstraints,["name","kind","definition"])!==canonical(expected.constraints,["name","kind","definition"])||
+    canonical(sourceIndexes,["name","definition"])!==canonical(expected.indexes,["name","definition"]))
+   fail("source_schema_drift");
+ for(const e of expected.columns){
+   const key=id+"."+e.name;
+   const captured=Object.prototype.hasOwnProperty.call(defaults.expressions,key)?defaults.expressions[key]:null;
+   if((captured!==null)!==e.has_default)fail("source_default_baseline_drift");
+ }
+}
 export function prepareReviewedBusiness(snapshot){
  validateSource(snapshot);
  const tables=new Map(snapshot.tables.map(t=>[t.schema+"."+t.name,t]));
@@ -80,9 +99,14 @@ export function prepareReviewedBusiness(snapshot){
  return reviewed.map(id=>{
    const table=tables.get(id),expected=contract.get(id);
    if(!table||!expected||table.columns.length!==expected.columns.length)fail("source_schema_drift");
+   assertSourceContracts(snapshot,id,expected);
    for(let i=0;i<table.columns.length;i++){
      const actual=table.columns[i],e=expected.columns[i];
-     if(actual.name!==e.name||actual.pg_type!==e.pg_type||actual.required!==e.not_null||actual.identity!==e.identity)
+     const key=id+"."+e.name;
+     const captured=Object.prototype.hasOwnProperty.call(defaults.expressions,key)?defaults.expressions[key]:null;
+     if(actual.name!==e.name||actual.pg_type!==e.pg_type||actual.required!==e.not_null||
+        actual.identity!==e.identity||actual.generated!==e.generated||
+        actual.default_sql!==captured||(captured!==null)!==e.has_default)
        fail("source_schema_drift");
    }
    const keys=indexedKeys(snapshot,id,table),columns=table.columns.map(c=>({name:c.name,pg_type:c.pg_type}));
