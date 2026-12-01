@@ -128,17 +128,34 @@ export function encryptSnapshot(snapshot, passphrase) {
   });
 }
 
+// Cloud Worker uses a cryptographically random 256-bit key from a separately
+// managed vault, not a human passphrase. Existing scrypt archives stay readable.
+function parseVaultKey(secret) {
+  if (typeof secret!=="string" || !/^[0-9a-f]{64}$/i.test(secret))
+    throw new Error("Invalid 256-bit backup vault key");
+  return Buffer.from(secret,"hex");
+}
+export function encryptSnapshotWithKey(snapshot,secret) {
+  validateSnapshot(snapshot);
+  const key=parseVaultKey(secret);
+  const nonce=randomBytes(12);
+  const cipher=createCipheriv("aes-256-gcm",key,nonce);
+  const ciphertext=Buffer.concat([cipher.update(Buffer.from(JSON.stringify(snapshot),"utf8")),cipher.final()]);
+  return JSON.stringify({format:FORMAT,version:snapshot.version,encryption:"aes-256-gcm",kdf:"raw-key-hex",
+    nonce:nonce.toString("base64"),tag:cipher.getAuthTag().toString("base64"),ciphertext:ciphertext.toString("base64")});
+}
+
 export function decryptSnapshot(envelopeJson, passphrase) {
   const envelope = JSON.parse(envelopeJson);
   if (envelope?.format !== FORMAT || !readableVersion(envelope?.version) ||
-      envelope.encryption !== "aes-256-gcm" || envelope.kdf !== "scrypt")
+      envelope.encryption !== "aes-256-gcm" || !["scrypt","raw-key-hex"].includes(envelope.kdf))
     throw new Error("Unsupported snapshot format");
-  const salt = Buffer.from(envelope.salt, "base64");
+  const salt = envelope.kdf==="scrypt" ? Buffer.from(envelope.salt, "base64") : null;
   const nonce = Buffer.from(envelope.nonce, "base64");
   const tag = Buffer.from(envelope.tag, "base64");
-  if (salt.length !== 16 || nonce.length !== 12 || tag.length !== 16)
+  if ((salt && salt.length !== 16) || nonce.length !== 12 || tag.length !== 16)
     throw new Error("Malformed encrypted snapshot");
-  const key = scryptSync(passphrase, salt, 32);
+  const key = envelope.kdf==="scrypt" ? scryptSync(passphrase, salt, 32) : parseVaultKey(passphrase);
   const decipher = createDecipheriv("aes-256-gcm", key, nonce);
   decipher.setAuthTag(tag);
   const decoded = Buffer.concat([

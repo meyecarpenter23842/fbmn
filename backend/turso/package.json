@@ -8,7 +8,8 @@
     "verify": "node verify-snapshot.mjs",
     "test": "node --test tests/*.test.mjs",
     "import:landing": "node import-landing.mjs",
-    "preflight:turso": "node preflight-turso.mjs"
+    "preflight:turso": "node preflight-turso.mjs",
+    "build:backup-worker": "wrangler deploy --config wrangler.backup.json --dry-run --outdir .backup-worker-build"
   },
   "dependencies": {
     "pg": "8.16.3",
