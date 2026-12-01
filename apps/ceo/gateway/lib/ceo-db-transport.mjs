@@ -1,0 +1,55 @@
+import {operationBySql,validOperationParams,hydrateOperationResult} from "./ceo-db-catalog.mjs";
+const TOKEN=/^[a-f0-9]{64}$/;
+const limit=512*1024;
+function exactOrigin(raw,pattern){
+ try{const u=new URL(raw||"");
+  return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&
+   u.pathname==="/"&&!u.search&&!u.hash&&pattern.test(u.hostname)?u.origin:null;
+ }catch{return null;}
+}
+export function ceoDbMode(env=process.env){
+ const mode=env.FBMN_CEO_DB_TRANSPORT||"neon";
+ if(mode==="neon")return "neon";
+ if(mode!=="hyperdrive-rehearsal")return null;
+ // The production Gateway must never point at rehearsal. No live push/webhook,
+ // OAuth completion or Ads mutation credentials in the rehearsal environment.
+ if(!["preview","development"].includes(env.VERCEL_ENV)||
+    !exactOrigin(env.FBMN_ADMIN_API_BASE_URL,/^fbmn-admin-api-rehearsal\.[a-z0-9-]+\.workers\.dev$/)||
+    !exactOrigin(env.FBMN_CEO_DB_OPS_URL,/^fbmn-ceo-db-rehearsal\.[a-z0-9-]+\.workers\.dev$/)||
+    !TOKEN.test(env.FBMN_CEO_DB_OPS_TOKEN||"")||
+    env.FBMN_CEO_ADS_MUTATIONS_ENABLED==="1"||
+    ["CRON_SECRET","RESEND_WEBHOOK_SECRET","RESEND_API_KEY","FBMN_CEO_VAPID_PRIVATE_KEY",
+     "FBMN_CEO_GSC_OAUTH_CLIENT_SECRET","FBMN_CEO_ADS_OAUTH_CLIENT_SECRET"].some(k=>env[k]))
+   return null;
+ return mode;
+}
+export function createRehearsalCeoDb(env=process.env,fetcher=fetch){
+ if(ceoDbMode(env)!=="hyperdrive-rehearsal")throw Error("push_not_configured");
+ const origin=exactOrigin(env.FBMN_CEO_DB_OPS_URL,/^fbmn-ceo-db-rehearsal\.[a-z0-9-]+\.workers\.dev$/);
+ return {async query(sql,values=[]){
+   const op=operationBySql(sql);
+   // BEGIN/COMMIT/ROLLBACK, advisory locks, and any unreviewed SQL fail BEFORE
+   // network access. The current approval route uses an atomic INSERT claim.
+   const params=values.map(v=>v instanceof Date?v.toISOString():v);
+   if(!validOperationParams(op,params))throw Error("ceo_db_operation_not_supported");
+   const body=JSON.stringify({operation:op.id,params});
+   if(new TextEncoder().encode(body).length>limit)throw Error("ceo_db_request_too_large");
+   let response;
+   try{
+    response=await fetcher(origin+"/v1/ceo/db",{
+      method:"POST",cache:"no-store",redirect:"error",
+      headers:{Authorization:"Bearer "+env.FBMN_CEO_DB_OPS_TOKEN,"Content-Type":"application/json",Accept:"application/json"},
+      body,signal:AbortSignal.timeout(18000)
+    });
+   }catch{throw Error("ceo_db_unavailable");}
+   if(!response.ok||!response.headers.get("content-type")?.startsWith("application/json"))
+     throw Error("ceo_db_unavailable");
+   const raw=await response.text();
+   if(new TextEncoder().encode(raw).length>limit)throw Error("ceo_db_unavailable");
+   let value;
+   try{value=JSON.parse(raw);}catch{throw Error("ceo_db_unavailable");}
+   if(value?.target!=="rehearsal"||value.operation!==op.id||value.ok!==true)
+     throw Error("ceo_db_unavailable");
+   return hydrateOperationResult(op,value.result);
+ }};
+}

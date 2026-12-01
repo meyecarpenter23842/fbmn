@@ -1,10 +1,10 @@
 import "server-only";
-import type {PoolClient} from "pg";
+import type {CeoDbClient} from "./ceo-push-db";
 import {withPushDb} from "./ceo-push-db";
 import {resendRequest,mailVisible} from "./ceo-mail-service";
 import {mailCandidates,MAIL_UNREAD_SQL} from "./ceo-mail-unread.mjs";
 type Candidate={ref:string;occurredAt:string};
-export async function indexReceived(db:PoolClient,providerItems:unknown[]):Promise<Candidate[]>{
+export async function indexReceived(db:CeoDbClient,providerItems:unknown[]):Promise<Candidate[]>{
  const items=providerItems.filter(item=>mailVisible(item,"inbox"));
  const rows=mailCandidates(items) as Candidate[];
  if(!rows.length)return rows;
@@ -22,7 +22,7 @@ export async function indexReceived(db:PoolClient,providerItems:unknown[]):Promi
        indexed_at=now()`,[rows.map(x=>x.ref),rows.map(x=>x.occurredAt),cutover.rows[0].cutover_at]);
  return rows;
 }
-export async function inboxUnread(db:PoolClient,ownerSubject:string,ids:string[]){
+export async function inboxUnread(db:CeoDbClient,ownerSubject:string,ids:string[]){
  if(!ids.length)return new Set<string>();
  const query=await db.query<{ref:string}>(`
   SELECT unread.ref FROM (${MAIL_UNREAD_SQL}) unread

@@ -97,6 +97,9 @@ jobs:
       - name: Bundle Admin Worker without deploying
         run: npm run build:check
         working-directory: backend/admin-api
+      - name: Bundle isolated rehearsal CEO DB Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.ceo-rehearsal.jsonc --outdir ../../.tmp-ceo-db-worker-bundle
+        working-directory: backend/admin-api
       - name: Bundle isolated rehearsal OPS Worker without deploying
         run: npx --no-install wrangler deploy --dry-run --config wrangler.ops-rehearsal.jsonc --outdir ../../.tmp-ops-worker-bundle
         working-directory: backend/admin-api
