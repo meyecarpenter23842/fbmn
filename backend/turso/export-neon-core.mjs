@@ -1,4 +1,5 @@
 import { types } from "pg";
+import { assertTableInventory } from "./production-inventory.mjs";
 import { createSnapshot, encodePgCell, quoteIdentifier, snapshotPgTypes, validateSnapshot } from "./snapshot.mjs";
 
 const TABLES = `
@@ -62,14 +63,7 @@ export async function exportNeon(client,source) {
     const meta = await client.query("SELECT current_database() AS database, current_user AS runtime_role");
     if (meta.rows[0]?.database !== source.database) throw new Error("database_identity_mismatch");
     const tables = (await client.query(TABLES)).rows;
-    if (source.expected_schema_counts) {
-      const counts = {};
-      for (const t of tables) counts[t.schema_name] = (counts[t.schema_name] || 0) + 1;
-      for (const [schema,n] of Object.entries(source.expected_schema_counts))
-        if (counts[schema] !== n) throw new Error("source_inventory_mismatch");
-      if (Object.keys(counts).some(schema => !Object.hasOwn(source.expected_schema_counts,schema)))
-        throw new Error("unapproved_source_schema");
-    }
+    if (source.expected_tables) assertTableInventory(tables,source.expected_tables);
     if (!tables.some(t => t.schema_name.startsWith("fbmn_")))
       throw new Error("No FBMN tables found; refusing wrong source");
     const [objects, constraints, indexes] = await Promise.all([

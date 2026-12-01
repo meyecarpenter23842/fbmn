@@ -2,14 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnapshot, encryptSnapshotWithKey, decryptSnapshot } from "../snapshot.mjs";
 import worker,{runBackup,verifyJob} from "../worker-backup.mjs";
+import { EXPECTED_TABLES, assertTableInventory } from "../production-inventory.mjs";
 const key="1a".repeat(32);
 const now=Date.parse("2026-12-01T02:00:00Z");
 const id="test-job-123456";
-const counts={fbmn_admin:8,fbmn_catalog:9,fbmn_catalog_private:46,fbmn_public:8,futurebook:13,neon_auth:9};
 function fixture(){
-  return createSnapshot({source:"synthetic"},Object.entries(counts).flatMap(([schema,n])=>
-    Array.from({length:n},(_,i)=>({schema,name:"table_"+i,
-      columns:[{name:"id",pg_type:"text"}],rows:[["synthetic"].map(x=>["json",x])]}))));
+  return createSnapshot({source:"synthetic"},EXPECTED_TABLES.map(([schema,name])=>({schema,name,
+    columns:[{name:"id",pg_type:"text"}],rows:[[["json","synthetic"]]]})));
 }
 function bucket({corrupt=false}={}){
   const map=new Map();
@@ -22,7 +21,7 @@ function bucket({corrupt=false}={}){
   }};
 }
 function env(b=bucket()){
-  return {BACKUP_BUCKET:b,FBMN_NEON_EXPORT_URL:"synthetic",FBMN_NEON_API_KEY:"synthetic",
+  return {BACKUP_BUCKET:b,FBMN_BACKUP_RUNTIME_APPROVED:"paid-load-tested-v1",FBMN_NEON_EXPORT_URL:"synthetic",FBMN_NEON_API_KEY:"synthetic",
     BACKUP_KEY:{get:async()=>key},FBMN_BACKUP_JOB_ID:id,FBMN_BACKUP_JOB_EXPIRES:String(now+60000)};
 }
 const opts={now:()=>now,exporter:async()=>fixture(),uuid:()=>"test-uuid"};
@@ -59,4 +58,18 @@ test("corrupt R2 readback is never marked verified",async()=>{
   const e=env(bucket({corrupt:true}));
   await assert.rejects(runBackup(e,opts),/backup_failed_readback/);
   assert.equal(JSON.parse(e.BACKUP_BUCKET.map.get("jobs/"+id+"/status.json")).status,"failed");
+});
+
+test("same-count rename or duplicate cannot pass exact production inventory",async()=>{
+  for (const replacement of ["unexpected_renamed_table",EXPECTED_TABLES[1][1]]) {
+    const e=env();const snap=fixture();snap.tables[0].name=replacement;
+    await assert.rejects(runBackup(e,{...opts,exporter:async()=>snap}),/backup_failed_export/);
+    assert.equal([...e.BACKUP_BUCKET.map.keys()].filter(k=>k.startsWith("neon/")).length,0);
+  }
+  assert.doesNotThrow(()=>assertTableInventory([...EXPECTED_TABLES].reverse()));
+});
+test("unapproved runtime cannot acquire lock or read database",async()=>{
+  const e=env();delete e.FBMN_BACKUP_RUNTIME_APPROVED;
+  await assert.rejects(runBackup(e,{...opts,exporter:async()=>{throw Error("unexpected read");}}),/backup_runtime_not_approved/);
+  assert.equal(e.BACKUP_BUCKET.map.size,0);
 });

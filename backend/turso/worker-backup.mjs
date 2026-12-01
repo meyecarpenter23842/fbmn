@@ -2,18 +2,20 @@ import { Client } from "pg";
 import { createHash, randomUUID } from "node:crypto";
 import { verifyProductionSource } from "./neon-source.mjs";
 import { exportNeon } from "./export-neon-core.mjs";
+import { EXPECTED_TABLES, assertTableInventory } from "./production-inventory.mjs";
 import { encryptSnapshotWithKey, decryptSnapshot, validateSnapshot } from "./snapshot.mjs";
 
 // A single explicitly provisioned job. No public HTTP API, no automatic
 // recurring schedule, no writes to PostgreSQL or Turso.
-const EXPECTED_SCHEMAS=Object.freeze({
-  fbmn_admin:8,fbmn_catalog:9,fbmn_catalog_private:46,
-  fbmn_public:8,futurebook:13,neon_auth:9
-});
+// Full-snapshot processing is deliberately unsupported on the Free tier.
+// Operator must verify paid runtime and synthetic load test before arming.
+// This is an explicit deployment attestation, not runtime plan detection.
 const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
 const JSON_TYPE={httpMetadata:{contentType:"application/json"}};
 
 export function verifyJob(env,now=Date.now()) {
+  if (env.FBMN_BACKUP_RUNTIME_APPROVED!=="paid-load-tested-v1")
+    throw new Error("backup_runtime_not_approved");
   const id=env.FBMN_BACKUP_JOB_ID;
   const expires=Number(env.FBMN_BACKUP_JOB_EXPIRES);
   if (typeof id!=="string" || !/^[a-zA-Z0-9_-]{12,80}$/.test(id) ||
@@ -29,7 +31,7 @@ async function exportProduction(env) {
   const source=await verifyProductionSource(env.FBMN_NEON_EXPORT_URL,env.FBMN_NEON_API_KEY);
   if (source.database!=="neondb" || source.user!=="neondb_owner")
     throw new Error("backup_requires_complete_source_access");
-  source.expected_schema_counts=EXPECTED_SCHEMAS;
+  source.expected_tables=EXPECTED_TABLES;
   const client=new Client({
     host:source.host,port:5432,database:source.database,user:source.user,password:source.password,
     ssl:{rejectUnauthorized:true},connectionTimeoutMillis:15000,
@@ -61,11 +63,7 @@ export async function runBackup(env,{now=()=>Date.now(),exporter=exportProductio
     step="export";
     const snapshot=await exporter(env);
     const summary=validateSnapshot(snapshot);
-    const counts={};
-    for (const table of snapshot.tables) counts[table.schema]=(counts[table.schema]||0)+1;
-    if (Object.keys(counts).length!==Object.keys(EXPECTED_SCHEMAS).length ||
-        Object.entries(EXPECTED_SCHEMAS).some(([s,n])=>counts[s]!==n))
-      throw new Error("incomplete_source");
+    assertTableInventory(snapshot.tables);
     step="encrypt";
     const encrypted=encryptSnapshotWithKey(snapshot,key);
     const sha256=hash(encrypted);
