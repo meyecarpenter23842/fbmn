@@ -1,0 +1,125 @@
+-- Read-only exact schema identity/definition fingerprint captured from live Neon production.
+-- Source: project lively-paper-20200386 / production / neondb, PostgreSQL 18.7,
+-- capture date 2026-12-01. Target: fbmn_rehearsal PG 18.7, before Auth bridge/OPS setup.
+-- Fingerprints include named relations, columns/defaults, unique/check/FK
+-- constraints, indexes, sequences, functions, view rules, triggers, RLS
+-- policies and custom types. This detects count-preserving replacements.
+-- Not a substitute for data hashes, privilege verification or final fresh snapshot.
+-- Refresh baseline after any approved production schema change; NEVER silently accept drift.
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='30s';
+DO $fingerprint$
+DECLARE d record; mismatch_count int := 0;
+BEGIN
+ IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres' OR
+    current_setting('server_version_num')::int<180007 THEN
+   RAISE EXCEPTION 'Wrong rehearsal database, postgres role, or PostgreSQL version';
+ END IF;
+ FOR d IN
+
+WITH ns AS (
+ SELECT oid,nspname FROM pg_namespace
+ WHERE nspname IN ('fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook')
+), objects AS (
+ SELECT n.nspname::text AS schema_name,'relation'::text AS kind,c.relname::text AS obj,
+ jsonb_build_object('kind',c.relkind,'persistence',c.relpersistence,'rls',c.relrowsecurity,'force_rls',c.relforcerowsecurity,'partition',c.relispartition,'reloptions',c.reloptions,'view',CASE WHEN c.relkind IN ('v','m') THEN pg_get_viewdef(c.oid,false) END,'partition_key',CASE WHEN c.relkind='p' THEN pg_get_partkeydef(c.oid) END,'partition_bound',CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound,c.oid) END)::text AS def
+ FROM pg_class c JOIN ns n ON n.oid=c.relnamespace
+ WHERE c.relkind IN ('r','p','m','v','f','S')
+ UNION ALL
+ SELECT n.nspname,'column',c.relname||'.'||lpad(a.attnum::text,4,'0')||'.'||a.attname,
+ jsonb_build_object('type',format_type(a.atttypid,a.atttypmod),'not_null',a.attnotnull,'identity',a.attidentity,'generated',a.attgenerated,'default',pg_get_expr(d.adbin,d.adrelid),'collation',CASE WHEN a.attcollation<>0 THEN (SELECT nn.nspname||'.'||co.collname FROM pg_collation co JOIN pg_namespace nn ON nn.oid=co.collnamespace WHERE co.oid=a.attcollation) END,'inhcount',a.attinhcount,'islocal',a.attislocal,'dimensions',a.attndims,'storage',a.attstorage,'compression',a.attcompression)::text
+ FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN ns n ON n.oid=c.relnamespace
+ LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+ WHERE a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','m','v','f')
+ UNION ALL
+ SELECT n.nspname,'index',c.relname,
+ jsonb_build_object('ddl',pg_get_indexdef(c.oid),'valid',i.indisvalid,'ready',i.indisready,'unique',i.indisunique,'primary',i.indisprimary,'nulls_not_distinct',i.indnullsnotdistinct,'clustered',i.indisclustered,'replident',i.indisreplident)::text
+ FROM pg_class c JOIN ns n ON n.oid=c.relnamespace JOIN pg_index i ON i.indexrelid=c.oid
+ WHERE c.relkind IN ('i','I')
+ UNION ALL
+ SELECT n.nspname,'constraint',coalesce(rel.relname,typ.typname,'schema')||'.'||k.conname||'.'||k.contype::text,
+ jsonb_build_object('ddl',pg_get_constraintdef(k.oid,false),'type',k.contype,'validated',k.convalidated,'deferrable',k.condeferrable,'deferred',k.condeferred,'noinherit',k.connoinherit)::text
+ FROM pg_constraint k JOIN ns n ON n.oid=k.connamespace LEFT JOIN pg_class rel ON rel.oid=k.conrelid LEFT JOIN pg_type typ ON typ.oid=k.contypid
+ UNION ALL
+ SELECT n.nspname,'function',p.proname||'('||pg_get_function_identity_arguments(p.oid)||')',
+ jsonb_build_object('ddl',pg_get_functiondef(p.oid),'kind',p.prokind,'security_definer',p.prosecdef,'volatility',p.provolatile,'parallel',p.proparallel)::text
+ FROM pg_proc p JOIN ns n ON n.oid=p.pronamespace
+ UNION ALL
+ SELECT n.nspname,'sequence',c.relname,
+ jsonb_build_object('type',format_type(s.seqtypid,NULL),'start',s.seqstart,'increment',s.seqincrement,'min',s.seqmin,'max',s.seqmax,'cache',s.seqcache,'cycle',s.seqcycle,'owned_by',(
+   SELECT refns.nspname||'.'||refc.relname||'.'||att.attname
+   FROM pg_depend dep JOIN pg_class refc ON refc.oid=dep.refobjid
+   JOIN pg_namespace refns ON refns.oid=refc.relnamespace
+   JOIN pg_attribute att ON att.attrelid=refc.oid AND att.attnum=dep.refobjsubid
+   WHERE dep.objid=c.oid AND dep.classid='pg_class'::regclass AND dep.refclassid='pg_class'::regclass AND dep.deptype IN ('a','i') LIMIT 1))::text
+ FROM pg_class c JOIN ns n ON n.oid=c.relnamespace JOIN pg_sequence s ON s.seqrelid=c.oid WHERE c.relkind='S'
+ UNION ALL
+ SELECT n.nspname,'trigger',c.relname||'.'||t.tgname,
+ jsonb_build_object('ddl',pg_get_triggerdef(t.oid,false),'enabled',t.tgenabled)::text
+ FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN ns n ON n.oid=c.relnamespace
+ WHERE NOT t.tgisinternal
+ UNION ALL
+ SELECT n.nspname,'rule',c.relname||'.'||rw.rulename,
+ jsonb_build_object('ddl',pg_get_ruledef(rw.oid,false),'enabled',rw.ev_enabled)::text
+ FROM pg_rewrite rw JOIN pg_class c ON c.oid=rw.ev_class JOIN ns n ON n.oid=c.relnamespace
+ UNION ALL
+ SELECT n.nspname,'policy',c.relname||'.'||pol.polname,
+ jsonb_build_object('command',pol.polcmd,'permissive',pol.polpermissive,'qual',pg_get_expr(pol.polqual,pol.polrelid),'with_check',pg_get_expr(pol.polwithcheck,pol.polrelid),'roles',(SELECT array_agg(rol::regrole::text ORDER BY rol::regrole::text) FROM unnest(pol.polroles) rol))::text
+ FROM pg_policy pol JOIN pg_class c ON c.oid=pol.polrelid JOIN ns n ON n.oid=c.relnamespace
+ UNION ALL
+ SELECT n.nspname,'custom_type',t.typname,
+ jsonb_build_object('kind',t.typtype,'base',CASE WHEN t.typbasetype<>0 THEN format_type(t.typbasetype,t.typtypmod) END,'default',t.typdefault,'notnull',t.typnotnull,'enum_labels',(SELECT jsonb_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid),'range_subtype',(SELECT format_type(r.rngsubtype,NULL) FROM pg_range r WHERE r.rngtypid=t.oid))::text
+ FROM pg_type t JOIN ns n ON n.oid=t.typnamespace WHERE t.typtype IN ('e','d','r','m')
+), actual AS (
+ SELECT schema_name,kind,count(*)::int AS object_count,md5(string_agg(obj|| E'\t'||def,E'\n' ORDER BY obj)) AS definition_md5
+ FROM objects GROUP BY schema_name,kind
+), expected(schema_name,kind,object_count,definition_md5) AS (
+ VALUES
+ ('fbmn_admin','column',32,'218809842fa2ffe0f80e33cfb00fd52c'),
+ ('fbmn_admin','constraint',56,'fa554d4e3c93163989056ff6dee14ff9'),
+ ('fbmn_admin','custom_type',1,'9cb5f93536a12707c0bf93edd83d317f'),
+ ('fbmn_admin','function',2,'c0dfdf7f471288f95cde21dfd5663386'),
+ ('fbmn_admin','index',12,'6e1f49d24bd54ee4b4dc4a1a55b91360'),
+ ('fbmn_admin','relation',11,'b6c8fcd89e85090b47c45c574d416458'),
+ ('fbmn_admin','sequence',3,'088d288e4a8b1b16cef0c3ffd1755516'),
+ ('fbmn_catalog','column',70,'ddd1985cd7aef1dd3406d1fd5bb823d7'),
+ ('fbmn_catalog','constraint',94,'46c89b916e9b0cefa005619b8c3dbe69'),
+ ('fbmn_catalog','function',1,'8c97ab5cf98e6efc462a2899621678c5'),
+ ('fbmn_catalog','index',22,'aed515aa59abca469f023c34895cc759'),
+ ('fbmn_catalog','relation',12,'beeb7e08c9f34e75366e92a1f1895001'),
+ ('fbmn_catalog','sequence',3,'7fe5161c743ea7b201807aab7a779338'),
+ ('fbmn_catalog_private','column',398,'80e933782912e1e8ea5010143644f486'),
+ ('fbmn_catalog_private','constraint',597,'70d54f27f15db12e4a626e6ada5f3396'),
+ ('fbmn_catalog_private','index',87,'eacb23d070ac0da7f28d53f7c71c8cf4'),
+ ('fbmn_catalog_private','relation',60,'5e3a3871295fbeecf4126d0c5938513a'),
+ ('fbmn_catalog_private','sequence',14,'b1f6c737b7155493d12bc886d1cf3d20'),
+ ('fbmn_public','column',239,'7d21be1e01809b45d380f7a89ded7bfa'),
+ ('fbmn_public','constraint',97,'69898a74ab605841bc4ea98fe1f20eb1'),
+ ('fbmn_public','function',2,'5d7ab76fb7b3569ec48f3f6633d69adc'),
+ ('fbmn_public','index',15,'478c4d8dc14d021a944328c07ed82cea'),
+ ('fbmn_public','relation',31,'0d09499810ca03c4efddce6f2275869a'),
+ ('fbmn_public','rule',23,'a42f3beb2788d74872e071b1624efa29'),
+ ('futurebook','column',115,'b61514bb972993c52606cd8e96829eb1'),
+ ('futurebook','constraint',160,'04d5264af2447cc168e64da4d1cea4be'),
+ ('futurebook','function',3,'fae229a66d7f58aa7b06f391fef05cd3'),
+ ('futurebook','index',35,'42b7407b1eb778c2d9ffad8d1c2ccf71'),
+ ('futurebook','relation',13,'8c31140ef74b79b28c9a1f6aeb45b609')
+)
+SELECT coalesce(e.schema_name,a.schema_name) AS schema_name,
+       coalesce(e.kind,a.kind) AS kind,
+       e.object_count AS expected_count,a.object_count AS actual_count,
+       e.definition_md5 AS expected_md5,a.definition_md5 AS actual_md5
+FROM expected e FULL OUTER JOIN actual a USING (schema_name,kind)
+WHERE e.object_count IS DISTINCT FROM a.object_count OR e.definition_md5 IS DISTINCT FROM a.definition_md5
+ LOOP
+   mismatch_count:=mismatch_count+1;
+   RAISE NOTICE 'Schema drift %.%: expected count=% md5=%, actual count=% md5=%',
+     d.schema_name,d.kind,d.expected_count,d.expected_md5,d.actual_count,d.actual_md5;
+ END LOOP;
+ IF mismatch_count>0 THEN
+   RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot (% category mismatches)',mismatch_count;
+ END IF;
+ RAISE NOTICE 'Exact Neon schema fingerprint PASS (% manifest categories)',29;
+END
+$fingerprint$;
+ROLLBACK;
