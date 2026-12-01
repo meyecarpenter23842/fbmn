@@ -40,3 +40,11 @@ test("preflight fetches the current branch Auth metadata and rechecks production
  await assert.rejects(resolveAdminRehearsalAuth({apiKey:"test-key",fetchImpl:metadata({authOverride:{branch_id:"br-stale-1"}})}),/Unverified/);
  await assert.rejects(resolveAdminRehearsalAuth({fetchImpl:metadata()}),/key is required/);
 });
+
+test("reject coherent stale Auth URLs after endpoint rotation on the same production branch",async()=>{
+ const staleOrigin=origin.replace(endpoint,"ep-stale-1");
+ const stale={base_url:staleOrigin+"/neondb/auth",jwks_url:staleOrigin+"/neondb/auth/.well-known/jwks.json"};
+ assert.throws(()=>rehearsalAuthBindings(production,{...auth,...stale}),/Unexpected production Auth URL/);
+ assert.throws(()=>rehearsalAuthBindings({...production,endpoint_id:undefined},auth),/Unverified production Auth integration/);
+ await assert.rejects(resolveAdminRehearsalAuth({apiKey:"test-key",fetchImpl:metadata({authOverride:stale})}),/Unexpected production Auth URL/);
+});

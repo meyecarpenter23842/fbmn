@@ -6,12 +6,14 @@ import {resolveNeonAuthProduction} from "./resolve-neon-auth-production.mjs";
 export function rehearsalAuthBindings(production,auth){
  if(production?.project_id!=="lively-paper-20200386"||
     !/^br-[a-z0-9-]+$/.test(production.branch_id??"")||
+    !/^ep-[a-z0-9-]+$/.test(production.endpoint_id??"")||
     auth?.branch_id!==production.branch_id||auth.auth_provider!=="better_auth"||
     auth.db_name!=="neondb"||typeof auth.base_url!=="string"||
     typeof auth.jwks_url!=="string")throw Error("Unverified production Auth integration");
  const base=new URL(auth.base_url);
  if(base.protocol!=="https:"||base.username||base.password||base.port||
     !/^ep-[a-z0-9-]+\.neonauth\.[a-z0-9.-]+\.neon\.tech$/.test(base.hostname)||
+    base.hostname.split(".")[0]!==production.endpoint_id||
     base.pathname!=="/neondb/auth"||base.search||base.hash||base.href!==auth.base_url||
     auth.jwks_url!==base.href+"/.well-known/jwks.json")
    throw Error("Unexpected production Auth URL");
