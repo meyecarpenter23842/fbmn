@@ -1,10 +1,27 @@
 -- VPS rehearsal ONLY; execute as local postgres AFTER source reader approval.
--- Requires PostgreSQL 18 postgres_fdw and trusted system CA roots.
+-- Requires PostgreSQL 18.7 postgres_fdw and trusted system CA roots.
+-- Use psql -X -v ON_ERROR_STOP=1 -v neon_auth_host=... -v neon_auth_branch_id=...
+-- Resolve immediately before executing; never reuse historical evidence.
 -- Does not create/login any Auth users, copy Auth data or alter business functions.
 BEGIN;
+-- Pass the fresh direct hostname and branch ID from a verified live Neon API
+-- lookup (resolve-neon-auth-production.mjs or equivalent trusted connector).
+-- psql safely quotes both values as SQL literals. Missing values fail closed.
+SET LOCAL fbmn.verified_auth_host TO :'neon_auth_host';
+SET LOCAL fbmn.verified_auth_branch TO :'neon_auth_branch_id';
+DO $endpoint_guard$
+BEGIN
+ IF current_setting('fbmn.verified_auth_host',true) !~ '^ep-[a-z0-9-]+[.][a-z0-9.-]+[.]neon[.]tech$'
+    OR split_part(current_setting('fbmn.verified_auth_host',true),'.',1) LIKE '%-pooler'
+    OR current_setting('fbmn.verified_auth_branch',true) !~ '^br-[a-z0-9-]+$' THEN
+   RAISE EXCEPTION 'Missing or invalid verified direct Neon production endpoint';
+ END IF;
+END
+$endpoint_guard$;
 DO $guard$
 BEGIN
   IF current_database() <> 'fbmn_rehearsal' OR current_user <> 'postgres'
+     OR current_setting('server_version_num')::int<>180007
      OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspname='neon_auth')
      OR EXISTS (SELECT 1 FROM pg_foreign_server WHERE srvname='fbmn_neon_auth')
      OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='neondb_owner' AND NOT rolcanlogin)
@@ -20,11 +37,12 @@ CREATE EXTENSION IF NOT EXISTS postgres_fdw;
 CREATE SCHEMA neon_auth AUTHORIZATION neondb_owner;
 REVOKE ALL ON SCHEMA neon_auth FROM PUBLIC;
 CREATE SERVER fbmn_neon_auth FOREIGN DATA WRAPPER postgres_fdw OPTIONS (
-  host 'ep-old-moon-b5lq2yse.c-7.us-east-2.aws.neon.tech',
+  host :'neon_auth_host',
   port '5432', dbname 'neondb', sslmode 'verify-full',
   sslrootcert '/etc/ssl/certs/ca-certificates.crt',
   connect_timeout '3', updatable 'false', truncatable 'false'
 );
+COMMENT ON SERVER fbmn_neon_auth IS :'neon_auth_branch_id';
 REVOKE ALL ON FOREIGN SERVER fbmn_neon_auth FROM PUBLIC;
 GRANT USAGE ON FOREIGN SERVER fbmn_neon_auth TO neondb_owner;
 CREATE FOREIGN TABLE neon_auth."user" (

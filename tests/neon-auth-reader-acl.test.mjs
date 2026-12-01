@@ -14,3 +14,45 @@ test("Neon Auth reader grants only the four identity columns; guards cover every
  assert.match(sql,/has_schema_privilege\(reader,n\.oid,'CREATE'\)/);
  assert.match(sql,/COMMIT;/);
 });
+
+import {resolveNeonAuthProduction} from '../scripts/resolve-neon-auth-production.mjs';
+const project='lively-paper-20200386';
+const branch={id:'br-live-test',project_id:project,name:'production',primary:true,default:true,current_state:'ready'};
+const endpoint={id:'ep-live-test',project_id:project,branch_id:branch.id,type:'read_write',disabled:false,
+  host:'ep-live-test.region.neon.tech',hosts:{read_write_host:'ep-live-test.region.neon.tech'}};
+const response=payload=>({ok:true,json:async()=>payload});
+function fake(branches=[branch],endpoints=[endpoint]) {
+ return async(url,opts)=>{
+  assert.equal(opts.method,'GET');
+  assert.equal(opts.redirect,'error');
+  assert.match(url,/^https:\/\/console\.neon\.tech\/api\/v2\/projects\/lively-paper-20200386\//);
+  if(url.includes('/endpoints')) {
+   assert.ok(url.endsWith('/branches/br-live-test/endpoints'));
+   return response({endpoints});
+  }
+  return response({branches});
+ };
+}
+test('Auth endpoint resolver verifies exact live default primary production and direct compute',async()=>{
+ const result=await resolveNeonAuthProduction({apiKey:'fake-test-only',fetchImpl:fake()});
+ assert.equal(result.host,endpoint.host);
+ assert.equal(result.branch_id,branch.id);
+});
+test('Auth endpoint resolver fails closed for renamed/ancestor/nonprimary, cross-branch, disabled or pooled endpoint',async()=>{
+ for(const branches of [[{...branch,name:'ancestor'}],[{...branch,primary:false}],[{...branch,default:false}], [branch,branch]]) {
+  await assert.rejects(resolveNeonAuthProduction({apiKey:'fake-test-only',fetchImpl:fake(branches)}));
+ }
+ for(const endpoints of [[{...endpoint,branch_id:'br-ancestor'}],[{...endpoint,disabled:true}],[endpoint,endpoint],[{...endpoint,host:'ep-live-test-pooler.region.neon.tech',hosts:{read_write_host:'ep-live-test-pooler.region.neon.tech'}}]]) {
+  await assert.rejects(resolveNeonAuthProduction({apiKey:'fake-test-only',fetchImpl:fake([branch],endpoints)}));
+ }
+});
+test('Auth bridge requires fresh explicit verified production host and branch; TLS remains verify-full',()=>{
+ const bridge=readFileSync(new URL('../backend/postgresql/rehearsal-neon-auth-bridge.sql',import.meta.url),'utf8');
+ const verify=readFileSync(new URL('../backend/postgresql/verify-rehearsal-neon-auth.sql',import.meta.url),'utf8');
+ assert.match(bridge,/host :'neon_auth_host'/);
+ assert.match(bridge,/COMMENT ON SERVER fbmn_neon_auth IS :'neon_auth_branch_id'/);
+ assert.match(bridge,/sslmode 'verify-full'/);
+ assert.doesNotMatch(bridge,/host 'ep-[a-z0-9-]+\./);
+ assert.match(verify,/o\.option_value=current_setting\('fbmn\.verified_auth_host'\)/);
+ assert.match(verify,/obj_description\(s\.oid,'pg_foreign_server'\)=current_setting\('fbmn\.verified_auth_branch'\)/);
+});
