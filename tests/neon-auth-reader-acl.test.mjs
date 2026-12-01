@@ -53,6 +53,14 @@ test('Auth bridge requires fresh explicit verified production host and branch; T
  assert.match(bridge,/COMMENT ON SERVER fbmn_neon_auth IS :'neon_auth_branch_id'/);
  assert.match(bridge,/sslmode 'verify-full'/);
  assert.doesNotMatch(bridge,/host 'ep-[a-z0-9-]+\./);
- assert.match(verify,/o\.option_value=current_setting\('fbmn\.verified_auth_host'\)/);
+ assert.match(verify,/'host='\|\|current_setting\('fbmn\.verified_auth_host'\)/);
+ for(const option of ['connect_timeout=3','dbname=neondb','port=5432','sslmode=verify-full','sslrootcert=/etc/ssl/certs/ca-certificates.crt','truncatable=false','updatable=false']) {
+  assert.ok(verify.includes("'"+option+"'"),option);
+ }
+ assert.match(verify,/IS DISTINCT FROM ARRAY\['schema_name=neon_auth','table_name=user'\]/);
+ assert.match(verify,/a\.attfdwoptions/);
+ assert.match(verify,/IS DISTINCT FROM ARRAY\['password','user'\]/);
+ assert.match(verify,/o\.option_value='fbmn_vps_auth_reader'/);
+ assert.ok(verify.indexOf("Unexpected Auth FDW mapping options")<verify.indexOf("SET LOCAL ROLE neondb_owner;"));
  assert.match(verify,/obj_description\(s\.oid,'pg_foreign_server'\)=current_setting\('fbmn\.verified_auth_branch'\)/);
 });

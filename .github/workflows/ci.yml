@@ -105,6 +105,62 @@ jobs:
             echo 'ERROR: altered limit normalized as equivalent'; exit 1
           fi
           echo 'Reviewed CHECK restore form and changed bound runtime tests PASS'
+          # Auth FDW security guard: real PostgreSQL catalogs, no network, no real secrets.
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
+          CREATE ROLE neondb_owner NOLOGIN;
+          CREATE SCHEMA fbmn_admin;
+          CREATE SCHEMA futurebook;
+          CREATE FUNCTION fbmn_admin.user01_list_staff(text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          CREATE FUNCTION fbmn_admin.user01_save_staff(text,text,text,boolean,text[],text[],integer) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          CREATE FUNCTION futurebook.activate_staging_customer_request(uuid,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          CREATE FUNCTION futurebook.approve_staging_customer_request(uuid,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          SQL
+          auth_psql() {
+            docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal \
+              -v neon_auth_host=ep-ci-fixture.region.neon.tech -v neon_auth_branch_id=br-ci-fixture "$@"
+          }
+          auth_psql < backend/postgresql/rehearsal-neon-auth-bridge.sql
+          auth_psql -c "CREATE USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (user 'fbmn_vps_auth_reader', password 'ci-placeholder-not-a-secret')"
+          # Positive local guard only: do not attempt a remote connection.
+          { sed '/^SET LOCAL ROLE neondb_owner;/,$d' backend/postgresql/verify-rehearsal-neon-auth.sql; echo 'ROLLBACK;'; } | auth_psql > "$output" 2>&1
+          grep -Fq 'Auth FDW local security configuration PASS' "$output"
+          reject_auth() {
+            local expected="$1"
+            if auth_psql < backend/postgresql/verify-rehearsal-neon-auth.sql > "$output" 2>&1; then
+              echo 'ERROR: drifted FDW accepted'; exit 1
+            fi
+            grep -Fq "$expected" "$output"
+            if grep -Fq 'Auth FDW local security configuration PASS' "$output"; then
+              echo 'ERROR: unsafe FDW passed local guard'; exit 1
+            fi
+          }
+          for item in 'sslmode|require|verify-full' 'sslrootcert|/tmp/untrusted.pem|/etc/ssl/certs/ca-certificates.crt' 'dbname|otherdb|neondb' 'port|5433|5432' 'updatable|true|false' 'truncatable|true|false' 'connect_timeout|9|3'; do
+            IFS='|' read -r option bad good <<< "$item"
+            auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (SET $option '$bad')"
+            reject_auth 'Unexpected Auth FDW server options'
+            auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (SET $option '$good')"
+          done
+          auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (ADD hostaddr '127.0.0.1')"
+          reject_auth 'Unexpected Auth FDW server options'
+          auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (DROP hostaddr)"
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" OPTIONS (SET table_name 'other')"
+          reject_auth 'Unexpected Auth FDW foreign table options or owner'
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" OPTIONS (SET table_name 'user')"
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" ALTER COLUMN email OPTIONS (ADD column_name 'other')"
+          reject_auth 'Unexpected Auth FDW column definition or options'
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" ALTER COLUMN email OPTIONS (DROP column_name)"
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (ADD password_required 'false')"
+          reject_auth 'Unexpected Auth FDW mapping options or reader identity'
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (DROP password_required)"
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (SET user 'wrong_reader')"
+          reject_auth 'Unexpected Auth FDW mapping options or reader identity'
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (SET user 'fbmn_vps_auth_reader')"
+          auth_psql -c "CREATE USER MAPPING FOR PUBLIC SERVER fbmn_neon_auth OPTIONS (user 'wrong_reader')"
+          reject_auth 'Expected exactly one non-PUBLIC owner mapping'
+          auth_psql -c "DROP USER MAPPING FOR PUBLIC SERVER fbmn_neon_auth"
+          { sed '/^SET LOCAL ROLE neondb_owner;/,$d' backend/postgresql/verify-rehearsal-neon-auth.sql; echo 'ROLLBACK;'; } | auth_psql > "$output" 2>&1
+          grep -Fq 'Auth FDW local security configuration PASS' "$output"
+          echo 'Auth FDW complete local security options runtime tests PASS (no network)'
       - name: Build Next.js
         run: npm run build
         env:
