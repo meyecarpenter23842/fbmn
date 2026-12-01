@@ -118,3 +118,7 @@ Explicit `seo-repository.mjs` preserves Admin request validation, pagination, re
 ## DB03 — staging-only Neon identity bridge
 
 The reviewed `staging-access-repository.mjs` ports the two PostgreSQL staging customer approve/activate procedures to an Owner-only libSQL implementation. A server-only `neonDirectory.subjectExists` must verify the requested Auth subject from Neon *before* opening a Turso write transaction; the same subject, active PR14-TEST fixture, separate reviewer, approved status and pre-existing access are checked again atomically. Any activation lasts 30 minutes. Offline tests include access denial, external identity drift, disabled Owner and write rollback. **Not wired to any live Worker**; no cross-provider distributed transaction is claimed. The signed-JWT/Neon identity gateway and all runtime permission checks must cut over together; do not import Neon Auth.
+
+## DB02 — PostgreSQL public view shape contract
+
+`public-view-inventory.json` pins 23 current Neon production `fbmn_public.v_*` view names, result columns, source PG types and order (metadata only). Offline regression compiles every ported SQLite view, including dependent P5/CMS views, and checks column order. Result-type adaptations (PG arrays → JSON text, timestamps, numeric values, booleans) remain unproven for live Public API consumers and must be reviewed before cutover.

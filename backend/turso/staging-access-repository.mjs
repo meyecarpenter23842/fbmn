@@ -54,6 +54,8 @@ export function createStagingAccessRepository(env,createClient,neonDirectory){
  return Object.freeze({
    async approve({requestId,actorSubject}){
      verifyInput(requestId,actorSubject);
+     // Reject unauthorized subjects before any Neon Auth directory lookup.
+     await transaction("read",tx=>owner(tx,actorSubject));
      const verified=await verifiedSubject(requestId);
      return transaction("write",async tx=>{
        await owner(tx,actorSubject);
@@ -70,6 +72,8 @@ export function createStagingAccessRepository(env,createClient,neonDirectory){
    },
    async activate({requestId,actorSubject}){
      verifyInput(requestId,actorSubject);
+     // Reject unauthorized subjects before any Neon Auth directory lookup.
+     await transaction("read",tx=>owner(tx,actorSubject));
      const verified=await verifiedSubject(requestId);
      return transaction("write",async tx=>{
        await owner(tx,actorSubject);

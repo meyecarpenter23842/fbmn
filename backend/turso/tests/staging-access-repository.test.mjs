@@ -35,7 +35,7 @@ test("staging approval, Neon subject verification, and 30-minute grants are atom
  assert.match(expires,/^20[0-9]{2}-[0-9]{2}-[0-9]{2}T/);
  const rows=(await db.execute("SELECT auth_subject,role,customer_id,is_active,granted_by,granted_at,expires_at FROM futurebook__user_access")).rows;
  assert.equal(rows.length,1);assert.equal(rows[0].auth_subject,"auth-subject");assert.equal(rows[0].customer_id,customer);
- assert.equal(rows[0].role,"customer");assert.equal(rows[0].is_active,1n);
+ assert.equal(rows[0].role,"customer");assert.equal(Number(rows[0].is_active),1);
  assert.equal(rows[0].granted_by,"PR15:"+requestId);assert.equal(rows[0].expires_at,expires);
  assert.equal(Date.parse(expires)-Date.parse(rows[0].granted_at),30*60*1000);
  assert.equal((await db.execute("SELECT status FROM futurebook__staging_access_requests")).rows[0].status,"active");
@@ -78,5 +78,13 @@ test("pre-existing customer access and failed grant insertion never activate req
  await db.execute("CREATE TRIGGER fail_grant BEFORE INSERT ON futurebook__user_access BEGIN SELECT RAISE(ABORT,'synthetic_failure'); END");
  await assert.rejects(repo.activate(owner));
  assert.equal((await db.execute("SELECT status FROM futurebook__staging_access_requests")).rows[0].status,"approved");
- assert.equal((await db.execute("SELECT count(*) AS n FROM futurebook__user_access")).rows[0].n,0n);
+ assert.equal(Number((await db.execute("SELECT count(*) AS n FROM futurebook__user_access")).rows[0].n),0);
+});
+
+test("unauthorized caller cannot query Neon Auth directory",async t=>{
+ let hits=0;
+ const {repo}=await fixture(t,{subjectExists:async()=>{hits++;return true;}});
+ await assert.rejects(repo.approve({requestId,actorSubject:"requester"}),e=>e.code==="forbidden");
+ await assert.rejects(repo.activate({requestId,actorSubject:"requester"}),e=>e.code==="forbidden");
+ assert.equal(hits,0);
 });

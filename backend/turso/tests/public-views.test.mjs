@@ -29,3 +29,18 @@ test("23 fixed SQLite public projections never publish unverifed records or priv
  assert.equal((await db.execute("SELECT count(*) n FROM fbmn_public__v_catalogue_ready_books")).rows[0].n,1n);
  assert.equal((await db.execute("SELECT count(*) n FROM fbmn_public__v_catalogue_ready_pdfs")).rows[0].n,1n);
 });
+
+const viewContract=JSON.parse(await readFile(new URL("../public-view-inventory.json",import.meta.url),"utf8"));
+test("every one of 23 public views compiles with the exact live PostgreSQL column order",async t=>{
+ const db=createClient({url:"file::memory:",intMode:"bigint"});t.after(()=>db.close());
+ for(const file of ["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql","008-contact-chatbot.sql","009-cms-catalogue.sql","010-ceo-chat.sql"])
+  await db.executeMultiple(await readFile(new URL("../migrations/"+file,import.meta.url),"utf8"));
+ await db.executeMultiple(ddl);
+ const views=Object.entries(viewContract.views);
+ assert.equal(views.length,23);
+ for(const [view,columns] of views){
+   assert.match(view,/^v_[a-z0-9_]+$/);
+   const result=await db.execute("SELECT * FROM fbmn_public__"+view+" LIMIT 0");
+   assert.deepEqual(result.columns,columns.map(c=>c.name),view);
+ }
+});

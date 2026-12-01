@@ -1,0 +1,599 @@
+{
+  "source": {
+    "project_id": "lively-paper-20200386",
+    "branch_id": "br-nameless-night-b5xnk5qx",
+    "schema": "fbmn_public"
+  },
+  "views": {
+    "v_articles": [
+      {
+        "name": "slug",
+        "pg_type": "text"
+      },
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "summary",
+        "pg_type": "text"
+      },
+      {
+        "name": "paragraphs",
+        "pg_type": "_text"
+      },
+      {
+        "name": "published_at",
+        "pg_type": "timestamptz"
+      }
+    ],
+    "v_catalogue_ready_assets": [
+      {
+        "name": "id",
+        "pg_type": "uuid"
+      },
+      {
+        "name": "book_id",
+        "pg_type": "uuid"
+      },
+      {
+        "name": "kind",
+        "pg_type": "text"
+      },
+      {
+        "name": "sort_order",
+        "pg_type": "int4"
+      },
+      {
+        "name": "r2_key",
+        "pg_type": "text"
+      },
+      {
+        "name": "byte_size",
+        "pg_type": "int4"
+      },
+      {
+        "name": "width",
+        "pg_type": "int4"
+      },
+      {
+        "name": "height",
+        "pg_type": "int4"
+      }
+    ],
+    "v_catalogue_ready_books": [
+      {
+        "name": "id",
+        "pg_type": "uuid"
+      },
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "edition",
+        "pg_type": "text"
+      },
+      {
+        "name": "updated_at",
+        "pg_type": "timestamptz"
+      }
+    ],
+    "v_catalogue_ready_pdfs": [
+      {
+        "name": "book_id",
+        "pg_type": "uuid"
+      },
+      {
+        "name": "r2_key",
+        "pg_type": "text"
+      },
+      {
+        "name": "byte_size",
+        "pg_type": "int4"
+      },
+      {
+        "name": "mime_type",
+        "pg_type": "text"
+      },
+      {
+        "name": "download_enabled",
+        "pg_type": "bool"
+      }
+    ],
+    "v_catalogue_viewer_settings": [
+      {
+        "name": "flip_duration_ms",
+        "pg_type": "int4"
+      },
+      {
+        "name": "sound_enabled",
+        "pg_type": "bool"
+      },
+      {
+        "name": "shadow_opacity",
+        "pg_type": "numeric"
+      },
+      {
+        "name": "sound_volume",
+        "pg_type": "int4"
+      }
+    ],
+    "v_categories": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "slug",
+        "pg_type": "text"
+      },
+      {
+        "name": "name",
+        "pg_type": "text"
+      },
+      {
+        "name": "product_group",
+        "pg_type": "text"
+      },
+      {
+        "name": "sort_order",
+        "pg_type": "int4"
+      }
+    ],
+    "v_cms_web_banner_slide_images": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "slide_no",
+        "pg_type": "int4"
+      },
+      {
+        "name": "device",
+        "pg_type": "text"
+      },
+      {
+        "name": "r2_key",
+        "pg_type": "text"
+      }
+    ],
+    "v_cms_web_banner_slides": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "slide_no",
+        "pg_type": "int4"
+      },
+      {
+        "name": "ordinal",
+        "pg_type": "int4"
+      },
+      {
+        "name": "enabled",
+        "pg_type": "bool"
+      },
+      {
+        "name": "autoplay",
+        "pg_type": "bool"
+      },
+      {
+        "name": "effect",
+        "pg_type": "text"
+      },
+      {
+        "name": "interval_ms",
+        "pg_type": "int4"
+      },
+      {
+        "name": "duration_ms",
+        "pg_type": "int4"
+      }
+    ],
+    "v_cms_web_entries": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "kind",
+        "pg_type": "text"
+      },
+      {
+        "name": "slug",
+        "pg_type": "text"
+      },
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "summary",
+        "pg_type": "text"
+      },
+      {
+        "name": "paragraphs",
+        "pg_type": "_text"
+      },
+      {
+        "name": "cta_url",
+        "pg_type": "text"
+      },
+      {
+        "name": "slot",
+        "pg_type": "text"
+      },
+      {
+        "name": "sort_order",
+        "pg_type": "int4"
+      },
+      {
+        "name": "published_at",
+        "pg_type": "timestamptz"
+      },
+      {
+        "name": "starts_at",
+        "pg_type": "timestamptz"
+      },
+      {
+        "name": "ends_at",
+        "pg_type": "timestamptz"
+      },
+      {
+        "name": "popup_delay_seconds",
+        "pg_type": "int4"
+      },
+      {
+        "name": "popup_cooldown_minutes",
+        "pg_type": "int4"
+      },
+      {
+        "name": "popup_max_per_session",
+        "pg_type": "int4"
+      },
+      {
+        "name": "has_desktop",
+        "pg_type": "bool"
+      },
+      {
+        "name": "has_mobile",
+        "pg_type": "bool"
+      }
+    ],
+    "v_cms_web_images": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "device",
+        "pg_type": "text"
+      },
+      {
+        "name": "r2_key",
+        "pg_type": "text"
+      }
+    ],
+    "v_company": [
+      {
+        "name": "legal_name",
+        "pg_type": "text"
+      },
+      {
+        "name": "address",
+        "pg_type": "text"
+      },
+      {
+        "name": "phone",
+        "pg_type": "text"
+      },
+      {
+        "name": "email",
+        "pg_type": "text"
+      },
+      {
+        "name": "hours",
+        "pg_type": "text"
+      }
+    ],
+    "v_dealer_information": [
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "paragraphs",
+        "pg_type": "_text"
+      },
+      {
+        "name": "contact_instructions",
+        "pg_type": "text"
+      }
+    ],
+    "v_media": [
+      {
+        "name": "product_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "r2_key",
+        "pg_type": "text"
+      },
+      {
+        "name": "alt",
+        "pg_type": "text"
+      },
+      {
+        "name": "position",
+        "pg_type": "int4"
+      }
+    ],
+    "v_p5_image_assets": [
+      {
+        "name": "asset_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "r2_key",
+        "pg_type": "text"
+      }
+    ],
+    "v_p5_visible_media": [
+      {
+        "name": "sku_cong_ty",
+        "pg_type": "text"
+      },
+      {
+        "name": "asset_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "media_role",
+        "pg_type": "text"
+      },
+      {
+        "name": "sort_order",
+        "pg_type": "int4"
+      }
+    ],
+    "v_p5_visible_skus": [
+      {
+        "name": "sku_cong_ty",
+        "pg_type": "text"
+      },
+      {
+        "name": "name",
+        "pg_type": "text"
+      },
+      {
+        "name": "paper_size",
+        "pg_type": "text"
+      },
+      {
+        "name": "product_spec",
+        "pg_type": "jsonb"
+      },
+      {
+        "name": "category_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "category_label",
+        "pg_type": "text"
+      },
+      {
+        "name": "family_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "family_label",
+        "pg_type": "text"
+      }
+    ],
+    "v_products": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "category_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "slug",
+        "pg_type": "text"
+      },
+      {
+        "name": "name",
+        "pg_type": "text"
+      },
+      {
+        "name": "description",
+        "pg_type": "text"
+      },
+      {
+        "name": "public_price_mode",
+        "pg_type": "text"
+      }
+    ],
+    "v_promotions": [
+      {
+        "name": "slug",
+        "pg_type": "text"
+      },
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "summary",
+        "pg_type": "text"
+      },
+      {
+        "name": "detail",
+        "pg_type": "text"
+      },
+      {
+        "name": "ends_at",
+        "pg_type": "timestamptz"
+      }
+    ],
+    "v_variants": [
+      {
+        "name": "id",
+        "pg_type": "text"
+      },
+      {
+        "name": "product_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "sku",
+        "pg_type": "text"
+      },
+      {
+        "name": "name",
+        "pg_type": "text"
+      },
+      {
+        "name": "paper_size",
+        "pg_type": "text"
+      },
+      {
+        "name": "page_count",
+        "pg_type": "int4"
+      },
+      {
+        "name": "paper_weight_gsm",
+        "pg_type": "numeric"
+      },
+      {
+        "name": "binding",
+        "pg_type": "text"
+      },
+      {
+        "name": "cover_finish",
+        "pg_type": "text"
+      },
+      {
+        "name": "sale_unit",
+        "pg_type": "text"
+      },
+      {
+        "name": "units_per_pack",
+        "pg_type": "int4"
+      },
+      {
+        "name": "units_per_carton",
+        "pg_type": "int4"
+      },
+      {
+        "name": "retail_price_vnd",
+        "pg_type": "int8"
+      }
+    ],
+    "v_web_app_download_settings": [
+      {
+        "name": "popup_enabled",
+        "pg_type": "bool"
+      },
+      {
+        "name": "button_enabled",
+        "pg_type": "bool"
+      },
+      {
+        "name": "first_delay_ms",
+        "pg_type": "int4"
+      },
+      {
+        "name": "cooldown_minutes",
+        "pg_type": "int4"
+      },
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "message",
+        "pg_type": "text"
+      },
+      {
+        "name": "ios_url",
+        "pg_type": "text"
+      },
+      {
+        "name": "android_url",
+        "pg_type": "text"
+      },
+      {
+        "name": "revision",
+        "pg_type": "int4"
+      }
+    ],
+    "v_web_category_display": [
+      {
+        "name": "category_id",
+        "pg_type": "text"
+      },
+      {
+        "name": "mode",
+        "pg_type": "text"
+      }
+    ],
+    "v_web_home_layout": [
+      {
+        "name": "category_ids",
+        "pg_type": "_text"
+      },
+      {
+        "name": "featured_skus",
+        "pg_type": "_text"
+      },
+      {
+        "name": "category_limit",
+        "pg_type": "int4"
+      },
+      {
+        "name": "product_limit",
+        "pg_type": "int4"
+      },
+      {
+        "name": "section_order",
+        "pg_type": "_text"
+      },
+      {
+        "name": "revision",
+        "pg_type": "int4"
+      }
+    ],
+    "v_web_seo_settings": [
+      {
+        "name": "kind",
+        "pg_type": "text"
+      },
+      {
+        "name": "slug",
+        "pg_type": "text"
+      },
+      {
+        "name": "mode",
+        "pg_type": "text"
+      },
+      {
+        "name": "title",
+        "pg_type": "text"
+      },
+      {
+        "name": "description",
+        "pg_type": "text"
+      },
+      {
+        "name": "image",
+        "pg_type": "text"
+      }
+    ]
+  }
+}
