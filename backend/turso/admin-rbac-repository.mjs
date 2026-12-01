@@ -31,7 +31,7 @@ function validateGrant(input){
  const update=input.expectedRevision!==null;
  if(update&&(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1||input.expectedRevision>2147483647))throw fail("22023");
  const payload={email:input.email,name:"Auth identity",role:input.role,enabled:input.enabled,permissions:input.permissions,channels:input.channels,revision:input.expectedRevision};
- if(!validStaffPayload(payload,{update}))throw fail("22023");
+ if(!validStaffPayload(payload,{update})||input.permissions.length>19)throw fail("22023");
 }
 function identityRecord(value,expectedEmail){
  if(!value||!validSubject(value.id)||typeof value.email!=="string"||value.email.trim().toLowerCase()!==expectedEmail)throw fail("P0002");
