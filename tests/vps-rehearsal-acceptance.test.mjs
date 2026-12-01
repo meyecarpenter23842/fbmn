@@ -29,6 +29,37 @@ test("inventory rejects extra non-system namespaces and objects in default publi
  assert.match(s,/d\.refclassid='pg_namespace'::regclass AND d\.refobjid=n\.oid/);
  assert.match(s,/Unexpected objects in public schema/);
 });
+test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
+ const inventory=read("verify-rehearsal-inventory.sql");
+ const s=read("verify-rehearsal-schema-fingerprint.sql");
+ assert.match(inventory,/\\ir verify-rehearsal-schema-fingerprint\.sql/);
+ assert.match(s,/BEGIN READ ONLY;/);
+ assert.match(s,/current_database\(\)<>'fbmn_rehearsal'/);
+ assert.match(s,/current_user<>'postgres'/);
+ assert.match(s,/pg_get_viewdef/);
+ assert.match(s,/pg_get_indexdef/);
+ assert.match(s,/pg_get_constraintdef/);
+ assert.match(s,/pg_get_functiondef/);
+ assert.match(s,/pg_get_triggerdef/);
+ assert.match(s,/pg_get_ruledef/);
+ assert.match(s,/pg_policy/);
+ assert.match(s,/pg_sequence/);
+ assert.match(s,/pg_attribute/);
+ assert.match(s,/pg_type/);
+ assert.match(s,/obj\|\| E'\\t'\|\|def/);
+ assert.match(s,/md5\(string_agg/);
+ assert.match(s,/FULL OUTER JOIN actual a USING \(schema_name,kind\)/);
+ assert.match(s,/IS DISTINCT FROM/);
+ assert.match(s,/RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot/);
+ const expected=s.slice(s.indexOf("), expected(schema_name,kind,object_count,definition_md5) AS ("));
+ const manifest=[...expected.matchAll(/\('(fbmn_admin|fbmn_catalog|fbmn_catalog_private|fbmn_public|futurebook)','(column|constraint|custom_type|function|index|relation|sequence|rule|trigger|policy)',(\d+),'([0-9a-f]{32})'\)/g)];
+ assert.equal(manifest.length,29);
+ assert.equal(new Set(manifest.map(m=>m[1])).size,5);
+ assert.ok(manifest.some(m=>m[1]==="fbmn_catalog_private"&&m[2]==="constraint"&&Number(m[3])>400));
+ assert.ok(!manifest.some(m=>m[1]==="public"));
+ assert.match(s,/ROLLBACK;/);
+ assert.doesNotMatch(s,/\b(?:GRANT|REVOKE|CREATE TABLE|DROP TABLE|ALTER TABLE|INSERT INTO|UPDATE |DELETE FROM)\b/);
+});
 test("CEO ACL acceptance compares both expected and excess effective privileges and requires NOLOGIN",()=>{
  const s=read("verify-rehearsal-ceo-acl.sql");
  assert.match(s,/BEGIN READ ONLY;/);

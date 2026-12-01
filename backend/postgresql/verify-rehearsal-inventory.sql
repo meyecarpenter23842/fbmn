@@ -84,3 +84,5 @@ BEGIN
 END
 $check$;
 ROLLBACK;
+-- Exact object identities/definitions; psql resolves the path relative to this file.
+\ir verify-rehearsal-schema-fingerprint.sql
