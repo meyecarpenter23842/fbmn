@@ -8,7 +8,7 @@ BEGIN
   END IF;
 END
 $guard$;
-CREATE ROLE fbmn_ops_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE fbmn_ops_readonly NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE fbmn_ops_readonly SET default_transaction_read_only = on;
 ALTER ROLE fbmn_ops_readonly SET statement_timeout = '4s';
 ALTER ROLE fbmn_ops_readonly SET lock_timeout = '1s';

@@ -1,0 +1,66 @@
+name: FBMN OPS rehearsal DB read by Issue comment
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: fbmn-db-ops-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  db-read:
+    if: >-
+      github.repository == 'meyecarpenter23842/fbmn' &&
+      github.event.issue.number == 131 &&
+      github.event.issue.pull_request == null &&
+      (github.event.comment.body == '/db rehearsal health' ||
+       github.event.comment.body == '/db rehearsal schema' ||
+       github.event.comment.body == '/db rehearsal counts' ||
+       github.event.comment.body == '/db rehearsal activity' ||
+       github.event.comment.body == '/db rehearsal session')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: fbmn-db-rehearsal
+    steps:
+      - name: Checkout trusted default-branch event SHA, never PR source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Authorize current repository collaborator and command
+        id: authorize
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ops-comment-run.mjs authorize
+      - name: Run fixed rehearsal DB check via protected Worker
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CHECK: ${{ steps.authorize.outputs.check }}
+          FBMN_DB_OPS_TOKEN: ${{ secrets.FBMN_DB_OPS_TOKEN }}
+          FBMN_DB_OPS_URL: ${{ vars.FBMN_DB_OPS_URL }}
+        run: node scripts/ops-comment-run.mjs probe
+      - name: Link sanitized report in control Issue
+        if: always() && steps.authorize.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.probe.outcome }}
+          CHECK: ${{ steps.authorize.outputs.check }}
+        run: |
+          node --input-type=module -e '
+            const e=process.env;
+            const result=e.RESULT==="success"?"PASS":"FAIL";
+            const run="https://github.com/"+e.GITHUB_REPOSITORY+"/actions/runs/"+e.GITHUB_RUN_ID;
+            const r=await fetch("https://api.github.com/repos/"+e.GITHUB_REPOSITORY+"/issues/131/comments",{
+              method:"POST",headers:{Authorization:"Bearer "+e.GH_TOKEN,Accept:"application/vnd.github+json","Content-Type":"application/json"},
+              redirect:"error",signal:AbortSignal.timeout(10000),
+              body:JSON.stringify({body:"DB rehearsal "+e.CHECK+": "+result+". [Actions summary]("+run+")."})
+            });
+            if(!r.ok)throw Error("Unable to post report link");
+          '

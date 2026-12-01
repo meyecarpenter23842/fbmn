@@ -1,7 +1,7 @@
 # PostgreSQL VPS — vận hành qua comment Issue #131
 Ngày 01/12/2026. Theo yêu cầu Owner: bổ sung deploy và đọc DB qua comment để xử lý lỗi sau cutover.
 
-**Trạng thái: draft — chưa có workflow đang chạy, chưa chạy SQL, chưa deploy.**
+**Trạng thái: draft — đã có mã workflow rehearsal và Worker riêng, chưa được merge/kích hoạt, chưa chạy SQL, chưa deploy.**
 Issue điều khiển: https://github.com/meyecarpenter23842/fbmn/issues/131 .
 CEO tiếp tục Issue #72; giữ nguyên các lệnh deploy PR hiện có. Không sử dụng branch/PR #130 Turso.
 
@@ -31,3 +31,9 @@ Chính xác một dòng, không nhận SQL/shell tự do. `/db rehearsal health`
 ## Không được đánh dấu xong trước khi
 - Worker/Hyperdrive read thực tế từ GitHub Actions, SQL injection/authorization negative tests, kiểm tra live permission với nhiều tài khoản write-level và một tài khoản chỉ đọc, kết quả không rò rỉ dữ liệu.
 - Gate release qua CI, review, sync, thử đúng mục tiêu, SHA/deployment ID. Production approval riêng.
+
+## Cấu hình Actions rehearsal (sau khi provision)
+- GitHub Environment `fbmn-db-rehearsal` tại repo phụ: secret `FBMN_DB_OPS_TOKEN` (32 bytes ngẫu nhiên dạng 64 ký tự hex; giá trị giống Worker secret, không paste chat/issue) và variable `FBMN_DB_OPS_URL` (origin HTTPS chính xác của Worker `fbmn-db-ops-rehearsal.<account-subdomain>.workers.dev`). Chưa tạo URL hoặc token thật.
+- Worker config hiện compile-only, workers.dev và preview URL tắt, chưa có binding DB. Phải provision dedicated read-only role, Hyperdrive riêng có cache off và TLS xác minh, sau đó cấu hình binding OPS_HYPERDRIVE, Worker secret và bật endpoint khi có approval riêng. Không dùng Admin Hyperdrive.
+- Workflow chỉ nhận năm lệnh rehearsal, repo phụ Issue #131, kiểm tra live collaborator permission và trusted main SHA trước đọc. Không chạy lệnh production hoặc deploy trong workflow này. Chỉ link Actions summary, báo PASS/FAIL; report giới hạn trường aggregate, không raw rows.
+- CI build riêng bằng dry-run; chưa xác minh thực tế GitHub token permission endpoint, Worker, DB hoặc nhận comment. Nếu API trả 403/404, dừng; không tự fallback sang author_association.
