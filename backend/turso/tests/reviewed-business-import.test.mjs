@@ -98,3 +98,9 @@ test("live PostgreSQL NOT NULL constraints are already compared through required
  s.metadata.constraints.push({schema_name:"fbmn_catalog",table_name:"skus",name:"unknown_extra_check",kind:"c",definition:"CHECK (0=1)"});
  assert.throws(()=>prepareReviewedBusiness(s),/source_schema_drift/);
 });
+
+test("reviewed importer rejects any unrecognized extra table despite allowing FTS5 shadows",async t=>{
+ const db=await dbFixture(t);
+ await db.execute("CREATE TABLE suspicious_shadow (id TEXT) STRICT");
+ await assert.rejects(loadReviewedBusiness(db,fixture()),/reviewed_target_schema_mismatch/);
+});

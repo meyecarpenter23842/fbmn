@@ -147,7 +147,16 @@ export async function loadReviewedBusiness(db,snapshot){
  try{
    const names=(await query(tx,"SELECT name FROM sqlite_master WHERE type='table' AND substr(name,1,7)<>'sqlite_' ORDER BY name")).map(r=>r.name);
    const expected=plan.map(t=>t.name).sort();
-   if(names.length!==expected.length||names.some((n,i)=>n!==expected[i]))fail("reviewed_target_schema_mismatch");
+   // FTS5 creates internal shadow tables. Enumerate its exact permitted names,
+   // rather than accepting arbitrary tables or weakening the target-empty gate.
+   const fts="fbmn_catalog_private__chat_turns_fts";
+   const permittedShadow=new Set([fts,fts+"_data",fts+"_idx",fts+"_docsize",fts+"_config",fts+"_content"]);
+   const unexpected=names.filter(n=>!expected.includes(n)&&!permittedShadow.has(n));
+   if(unexpected.length||expected.some(n=>!names.includes(n))||!names.includes(fts))
+     fail("reviewed_target_schema_mismatch");
+   const virtual=await query(tx,"SELECT sql FROM sqlite_master WHERE type='table' AND name=?",[fts]);
+   if(virtual.length!==1||!/^CREATE VIRTUAL TABLE fbmn_catalog_private__chat_turns_fts USING fts5\(/i.test(virtual[0].sql??""))
+     fail("reviewed_target_schema_mismatch");
    if(Number((await query(tx,"PRAGMA foreign_keys"))[0]?.foreign_keys)!==1)fail("foreign_keys_disabled");
    // Parent relationships may be out of source row order; validate all FKs
    // independently after inserts, before commit. Never disable FK enforcement.
