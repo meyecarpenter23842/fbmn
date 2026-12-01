@@ -2,7 +2,7 @@
 -- No seeds: migrate settings and audit rows from verified source first.
 -- Apply only to an isolated empty schema after Owner-approved migration.
 CREATE TABLE fbmn_catalog_private__web_app_download_settings (
- singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton=1),
+ singleton INTEGER NOT NULL PRIMARY KEY DEFAULT 1 CHECK (singleton=1),
  popup_enabled INTEGER NOT NULL DEFAULT 1 CHECK (popup_enabled IN (0,1)),
  button_enabled INTEGER NOT NULL DEFAULT 1 CHECK (button_enabled IN (0,1)),
  first_delay_ms INTEGER NOT NULL DEFAULT 1400 CHECK (first_delay_ms BETWEEN 500 AND 15000),
