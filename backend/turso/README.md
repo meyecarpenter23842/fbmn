@@ -90,3 +90,7 @@ Explicit `seo-repository.mjs` preserves Admin request validation, pagination, re
 ## Reviewed source schema drift gate
 
 `business-defaults.json` contains only 227 PostgreSQL default SQL expressions captured read-only from the reviewed 718 business columns; it contains no data rows or Neon Auth values. Every rehearsal now compares source column order/type/not-null/identity/generated/default expression, plus exact constraint and index definitions against the pinned inventory before any Turso write. Any source drift requires an audited inventory/default/schema refresh and a fresh export; do not bypass the gate. This check does not replace public view/route parity, live DB freeze or release approval.
+
+## DB02/DB03 — Futurebook business slice 06
+
+`migrations/006-futurebook.sql` ports 13 Futurebook customer, category, SKU, barcode, source-document, NET/quote pricing, customer price-list and Auth-subject access tables. Numeric(14,2) VND amounts remain canonical fixed-decimal TEXT, not floating-point. Protects FK/UNIQUE, reviewer and provenance checks, and partial unique approved-price indexes. No Neon Auth records are copied. The two staging approval/activation PostgreSQL functions still require safe application-layer ports; remaining work includes exact timestamp/date/collation parity, writer routes, backup and remote rehearsal. Current reviewed DDL/import rehearsal: 46/84 tables, 38 remaining; no production changes.

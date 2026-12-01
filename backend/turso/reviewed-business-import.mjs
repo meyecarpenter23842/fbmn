@@ -14,10 +14,11 @@ const reviewed=Object.freeze([
  ...["channels","principals","user01_permissions","principal_channels","principal_permissions","config_revisions","audit_events","user01_audit"].map(n=>"fbmn_admin."+n),
  ...["categories","families","import_batches","media_assets","skus","publications","sku_media","media_cleanup_jobs","audit_events"].map(n=>"fbmn_catalog."+n),
  ...["web_app_download_settings","web_app_download_settings_audit","web_home_layout","web_home_layout_audit","web_category_display","web_category_display_audit","web_seo_settings","web_seo_settings_audit"].map(n=>"fbmn_catalog_private."+n),
- ...["articles","categories","company","dealer_information","media","products","promotions","variants"].map(n=>"fbmn_public."+n)
+ ...["articles","categories","company","dealer_information","media","products","promotions","variants"].map(n=>"fbmn_public."+n),
+ ...["categories","customer_contacts","customer_price_lists","customers","price_lists","product_assets","products","sku_barcodes","sku_prices","skus","source_documents","staging_access_requests","user_access"].map(n=>"futurebook."+n)
 ]);
 export const REVIEWED_TABLES=reviewed;
-const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql"]);
+const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql"]);
 const targetName=id=>id.replace(".","__");
 const contract=new Map(inventory.tables.map(t=>[t.schema+"."+t.name,t]));
 const stmt=(sql,args=[])=>({sql,args});

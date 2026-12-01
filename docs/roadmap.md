@@ -449,3 +449,5 @@ Thứ tự mới trước DL8: DL11A (Header một hàng, logo giữa 3+3 tab, t
 **DB04 — reviewed-schema rehearsal:** explicit 25-table loader, source index-key/identity sequence metadata, exact schema/row/checksum/FK verification and transaction rollback in isolated in-memory libSQL. No remote DB write or actual production backup/import. Final write freeze, 59 remaining DDLs and complete data/permission/API parity still required.
 
 **DB02/DB05 — Public slice 05 (01/12/2026):** port 8 bảng fbmn_public từ metadata đã xác minh, giữ FK/PK/UNIQUE và các guard. Rehearsal 33/84 DDL, 51 bảng còn lại; chưa chuyển views/API, chưa import/deploy, Neon Auth giữ nguyên.
+
+**DB02/DB03 — Futurebook slice 06 (01/12/2026):** thêm 13 bảng customer/SKU/giá NET và kiểm thử thập phân chính xác, audit nguồn chứng từ, phân quyền theo Neon auth_subject. Tổng rehearsal 46/84 bảng, còn 38, chưa chuyển live API/hàm staging access hoặc import/deploy.
