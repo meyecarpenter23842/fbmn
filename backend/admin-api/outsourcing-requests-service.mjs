@@ -33,9 +33,7 @@ export async function handleOutsourcingRequests({request,actor,db,repository}){
    const page=url.searchParams.has("page")?Number(url.searchParams.get("page")):1;
    if(!Number.isSafeInteger(page)||page<1||page>100)return fail(400,"invalid_page");
    if(repository!==undefined)return ok(await (await repository()).outsourcing.list(page,actor.subject));
-   const data=repository!==undefined
-    ?await (await repository()).outsourcing.change(body,actor.subject)
-    :await db(async client=>{
+   const data=await db(async client=>{
     await client.query("BEGIN");
     try{
      // 90-day minimization is performed whenever Owner reads the inbox.
@@ -61,7 +59,9 @@ export async function handleOutsourcingRequests({request,actor,db,repository}){
     return fail(400,"invalid_status");
   if(body.operation==="delete"&&Object.keys(body).some(k=>!["id","operation","expectedStatus"].includes(k)))
     return fail(400,"invalid_operation");
-  const data=await db(async client=>{
+  const data=repository!==undefined
+   ?await (await repository()).outsourcing.change(body,actor.subject)
+   :await db(async client=>{
    await client.query("BEGIN");
    try{
     const current=(await client.query("SELECT status FROM "+TABLE+" WHERE id=$1 FOR UPDATE",[body.id])).rows[0];

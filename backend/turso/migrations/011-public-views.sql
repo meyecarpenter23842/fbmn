@@ -1,41 +1,45 @@
 -- DB02 public views: explicit SQLite read-only equivalents for all 23 Neon fbmn_public views.
 -- Restricted read-side surface ONLY; do not expose base tables or private price/audit columns.
--- julianday('now') normalizes UTC PG timestamp text/ISO values, release parity required for sub-ms boundaries.
+-- Import/DDL timestamps are canonical 6-digit UTC TEXT; preserve PostgreSQL microseconds.
+-- SQLite's 'now' clock has millisecond resolution. Inclusive publish/start/approval
+-- gates compare <= the current millisecond floor; withdraw/end gates compare >=
+-- the next millisecond ceiling to fail closed (possible <1ms early hide/delay).
+-- Do not reintroduce floating-point date conversions in UTC time gates.
 -- PG array projections now return JSON TEXT, and numeric(3,2) remains decimal TEXT; DTO adapters must normalize.
 CREATE VIEW fbmn_public__v_articles AS
-SELECT slug,title,summary,paragraphs,published_at FROM fbmn_public__articles t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND julianday(t.published_at)<=julianday('now') AND (t.withdrawn_at IS NULL OR julianday(t.withdrawn_at)>julianday('now'));
+SELECT slug,title,summary,paragraphs,published_at FROM fbmn_public__articles t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND (t.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (t.withdrawn_at IS NULL OR (t.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_categories AS
-SELECT id,slug,name,product_group,sort_order FROM fbmn_public__categories t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND julianday(t.published_at)<=julianday('now') AND (t.withdrawn_at IS NULL OR julianday(t.withdrawn_at)>julianday('now'));
+SELECT id,slug,name,product_group,sort_order FROM fbmn_public__categories t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND (t.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (t.withdrawn_at IS NULL OR (t.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_company AS
-SELECT legal_name,address,phone,email,hours FROM fbmn_public__company t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND julianday(t.published_at)<=julianday('now') AND (t.withdrawn_at IS NULL OR julianday(t.withdrawn_at)>julianday('now'));
+SELECT legal_name,address,phone,email,hours FROM fbmn_public__company t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND (t.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (t.withdrawn_at IS NULL OR (t.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_dealer_information AS
-SELECT title,paragraphs,contact_instructions FROM fbmn_public__dealer_information t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND julianday(t.published_at)<=julianday('now') AND (t.withdrawn_at IS NULL OR julianday(t.withdrawn_at)>julianday('now'));
+SELECT title,paragraphs,contact_instructions FROM fbmn_public__dealer_information t WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND (t.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (t.withdrawn_at IS NULL OR (t.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_promotions AS
 SELECT t.slug,t.title,t.summary,t.detail,t.ends_at FROM fbmn_public__promotions t
-WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND julianday(t.published_at)<=julianday('now') AND (t.withdrawn_at IS NULL OR julianday(t.withdrawn_at)>julianday('now')) AND julianday(t.starts_at)<=julianday('now') AND julianday(t.ends_at)>=julianday('now');
+WHERE t.verified_at IS NOT NULL AND t.approved_at IS NOT NULL AND (t.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (t.withdrawn_at IS NULL OR (t.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z'))) AND (t.starts_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (t.ends_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z'));
 
 CREATE VIEW fbmn_public__v_products AS
 SELECT p.id,p.category_id,p.slug,p.name,p.description,p.public_price_mode
-FROM fbmn_public__products p JOIN fbmn_public__v_categories c ON c.id=p.category_id WHERE p.verified_at IS NOT NULL AND p.approved_at IS NOT NULL AND julianday(p.published_at)<=julianday('now') AND (p.withdrawn_at IS NULL OR julianday(p.withdrawn_at)>julianday('now'));
+FROM fbmn_public__products p JOIN fbmn_public__v_categories c ON c.id=p.category_id WHERE p.verified_at IS NOT NULL AND p.approved_at IS NOT NULL AND (p.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (p.withdrawn_at IS NULL OR (p.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_variants AS
 SELECT v.id,v.product_id,v.sku,v.name,v.paper_size,v.page_count,v.paper_weight_gsm,v.binding,v.cover_finish,
  v.sale_unit,v.units_per_pack,v.units_per_carton,
  CASE WHEN p.public_price_mode='retail' AND v.retail_price_verified_at IS NOT NULL
- AND v.retail_price_approved_at IS NOT NULL AND julianday(v.retail_price_approved_at)<=julianday('now')
+ AND v.retail_price_approved_at IS NOT NULL AND (v.retail_price_approved_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'))
  AND date(v.retail_price_valid_from)<=date('now')
  AND (v.retail_price_valid_until IS NULL OR date(v.retail_price_valid_until)>=date('now'))
  THEN v.retail_price_vnd ELSE NULL END AS retail_price_vnd
 FROM fbmn_public__variants v JOIN fbmn_public__v_products p ON p.id=v.product_id
-WHERE v.verified_at IS NOT NULL AND v.approved_at IS NOT NULL AND julianday(v.published_at)<=julianday('now') AND (v.withdrawn_at IS NULL OR julianday(v.withdrawn_at)>julianday('now'));
+WHERE v.verified_at IS NOT NULL AND v.approved_at IS NOT NULL AND (v.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (v.withdrawn_at IS NULL OR (v.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_media AS
 SELECT m.product_id,m.r2_key,m.alt,m.position FROM fbmn_public__media m
-JOIN fbmn_public__v_products p ON p.id=m.product_id WHERE m.verified_at IS NOT NULL AND m.approved_at IS NOT NULL AND julianday(m.published_at)<=julianday('now') AND (m.withdrawn_at IS NULL OR julianday(m.withdrawn_at)>julianday('now'));
+JOIN fbmn_public__v_products p ON p.id=m.product_id WHERE m.verified_at IS NOT NULL AND m.approved_at IS NOT NULL AND (m.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (m.withdrawn_at IS NULL OR (m.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')));
 
 CREATE VIEW fbmn_public__v_p5_visible_skus AS
 SELECT s.sku_cong_ty,
@@ -115,11 +119,11 @@ SELECT c.id,c.kind,c.slug,c.title,c.summary,c.paragraphs,c.cta_url,
 FROM fbmn_catalog_private__cms_entries c WHERE c.status='published'
 AND EXISTS(SELECT 1 FROM json_each(c.channel_targets) WHERE value='public_web' AND type='text')
 AND c.source_ref<>'' AND c.verified_at IS NOT NULL AND c.approved_at IS NOT NULL
-AND julianday(c.verified_at)<=julianday('now') AND julianday(c.approved_at)<=julianday('now')
-AND c.published_at IS NOT NULL AND julianday(c.published_at)<=julianday('now')
-AND (c.starts_at IS NULL OR julianday(c.starts_at)<=julianday('now'))
-AND (c.ends_at IS NULL OR julianday(c.ends_at)>=julianday('now'))
-AND (c.withdrawn_at IS NULL OR julianday(c.withdrawn_at)>julianday('now'))
+AND (c.verified_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')) AND (c.approved_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'))
+AND c.published_at IS NOT NULL AND (c.published_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'))
+AND (c.starts_at IS NULL OR (c.starts_at <= (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')))
+AND (c.ends_at IS NULL OR (c.ends_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')))
+AND (c.withdrawn_at IS NULL OR (c.withdrawn_at >= (strftime('%Y-%m-%dT%H:%M:%f','now','+0.001 seconds') || '000Z')))
 AND json_valid(c.placements) AND json_type(c.placements)='object'
 AND (CASE c.kind WHEN 'banner' THEN json_extract(c.placements,'$.public_web') IN ('home.hero','home.after_products','category.header')
  WHEN 'popup' THEN json_extract(c.placements,'$.public_web') IN ('home.entry','category.entry','all.entry')
