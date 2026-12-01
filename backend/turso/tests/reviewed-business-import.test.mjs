@@ -67,3 +67,10 @@ test("FK failure or late checksum failure rolls back all reviewed data",async t=
  await assert.rejects(loadReviewedBusiness(db,fixture()),/reviewed_destination_checksum_mismatch/);
  assert.equal((await db.execute("SELECT count(*) AS n FROM fbmn_admin__audit_events")).rows[0].n,0n);
 });
+
+test("rehearsal accepts newly verified rotated production branch, rejects unverified rotation",()=>{
+ const rotated={branch_id:"br-rotated-production",endpoint_id:"ep-rotated-production"};
+ assert.throws(()=>prepareReviewedBusiness(fixture(rotated)),/reviewed_source_identity_mismatch/);
+ assert.throws(()=>prepareReviewedBusiness(fixture({...rotated,production_branch_name:"preview",production_branch_verified:true})),/reviewed_source_identity_mismatch/);
+ assert.equal(prepareReviewedBusiness(fixture({...rotated,production_branch_name:"production",production_branch_verified:true})).length,25);
+});

@@ -27,6 +27,13 @@ export function snapshotPgTypes(fallback) {
 }
 
 export function encodePgCell(value, typeOid) {
+  if (value !== null && Number(typeOid) === 1082) {
+    // A default pg Date has lost its original calendar-day representation.
+    // Only the query-scoped raw DATE text is safe for NET-price validity.
+    if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value))
+      throw new Error("Expected raw PostgreSQL DATE");
+    return ["json", value];
+  }
   if (value !== null && (Number(typeOid) === 114 || Number(typeOid) === 3802)) {
     if (typeof value !== "string") throw new Error("Expected raw PostgreSQL JSON");
     JSON.parse(value); // validate without reserializing numeric tokens

@@ -125,6 +125,8 @@ export async function exportNeon(client,source) {
       exported_at: new Date().toISOString(), source: "neon-postgresql",
       database: meta.rows[0].database, role: meta.rows[0].runtime_role,
       project_id: source.project_id, branch_id: source.branch_id, endpoint_id: source.endpoint_id,
+      production_branch_name:source.production_branch_name??null,
+      production_branch_verified:source.production_branch_verified===true,
       objects: objects.rows, constraints: constraints.rows, indexes: indexes.rows,
       catalogue_index_keys: catalogueKeys, identity_sequences: identitySequences,
       warning: "Data snapshot only; Postgres functions/Auth/roles cannot run in Turso without porting."

@@ -46,6 +46,8 @@ export async function verifyProductionSource(connectionString,apiKey,fetcher=glo
   const database=decodeURIComponent(url.pathname.slice(1));
   if (!database || database.includes("/") || database.includes("\0")) throw new Error("invalid_neon_database");
   return {project_id:PROJECT_ID,branch_id:branch.id,endpoint_id:endpoint.id,
+    // Set only after live control-plane confirmation of default primary production.
+    production_branch_name:branch.name,production_branch_verified:true,
     database,host:url.hostname,user:decodeURIComponent(url.username),password:decodeURIComponent(url.password)};
 }
 

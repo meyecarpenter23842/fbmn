@@ -76,6 +76,8 @@ test("PostgreSQL DATE and timestamp parsers preserve original text, including mi
   const timestamp="2026-12-01 00:00:00.123456+00";
   assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(1184,"text")(timestamp),1184),"timestamp with time zone"),timestamp);
   assert.throws(()=>sqliteValue(encodeCell(new Date("2026-11-30T17:00:00Z")),"date"),/DATE must/);
+  assert.throws(()=>encodePgCell(new Date("2026-11-30T17:00:00Z"),1082),/Expected raw PostgreSQL DATE/);
+  assert.throws(()=>encodePgCell("2026-12-01T00:00:00Z",1082),/Expected raw PostgreSQL DATE/);
   assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(1700,"text")("12345678901234567890.01"),1700),"numeric"),"12345678901234567890.01");
   const json='{"amount":12345678901234567890123456789,"nested":null}';
   assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(3802,"text")(json),3802),"jsonb"),json);

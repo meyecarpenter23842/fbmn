@@ -85,3 +85,13 @@ test("identity directory failure and mismatched lookup do not create a grant",as
  await assert.rejects(repo.saveStaff(payload()),e=>e.code==="P0002");
  assert.equal(await repo.loadActor("new"),null);
 });
+
+test("staff listing fails closed on missing or repeated Auth directory subjects",async t=>{
+ for(const findBySubjects of [
+   async ids=>ids.slice(0,-1).map(id=>({id,email:id+"@example.test",name:id,verified:true})),
+   async ids=>ids.map((_,i)=>({id:ids[0],email:ids[0]+"@example.test",name:ids[0],verified:true}))
+ ]) {
+   const {repo}=await fixture(t,{...directory,findBySubjects});
+   await assert.rejects(repo.listStaff("owner"),error=>error.code==="rbac_invalid_identity");
+ }
+});

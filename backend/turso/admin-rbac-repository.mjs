@@ -126,6 +126,8 @@ export function createAdminRbacRepository(env,createClient,identityDirectory){
        if(!a)throw fail("rbac_invalid_actor");
        result.push({id:u.id,email:u.email,name:u.name,verified:u.verified,...a});
      }
+     // A partial Neon Auth directory response must never hide an enabled grant.
+     if(seen.size!==permitted.size)throw fail("rbac_invalid_identity");
      return result;
    })
  });

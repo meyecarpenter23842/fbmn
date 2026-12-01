@@ -16,6 +16,8 @@ function mockFetch({branches=[branch],endpoints=[endpoint],ok=true}={}) {
 test("source guard resolves current primary default production and matching direct endpoint",async()=>{
   const s=await verifyProductionSource(url,"synthetic-key",mockFetch());
   assert.equal(s.branch_id,branch.id);
+  assert.equal(s.production_branch_name,"production");
+  assert.equal(s.production_branch_verified,true);
   assert.equal(s.endpoint_id,endpoint.id);
   assert.equal(s.database,"neondb");
   assert.equal(s.host,host);

@@ -21,11 +21,18 @@ const i64max=9223372036854775807n;
 const fail=code=>{throw Error(code);};
 function validateSource(snapshot) {
  validateSnapshot(snapshot);
- if(snapshot.version!==SNAPSHOT_VERSION||snapshot.metadata?.source!=="neon-postgresql"||
-    snapshot.metadata?.project_id!==inventory.source.project_id||
-    snapshot.metadata?.branch_id!==inventory.source.branch_id||
-    snapshot.metadata?.database!=="neondb"||
-    typeof snapshot.metadata?.endpoint_id!=="string"||!snapshot.metadata.endpoint_id)
+ const source=snapshot.metadata;
+ // An old reviewed branch ID remains valid. A legitimate rotated production
+ // branch requires explicit live Neon control-plane attestation at export.
+ const rotatedProduction=source?.production_branch_verified===true&&
+   source.production_branch_name==="production"&&
+   /^br-[a-z0-9-]+$/.test(source.branch_id??"")&&
+   /^ep-[a-z0-9-]+$/.test(source.endpoint_id??"");
+ if(snapshot.version!==SNAPSHOT_VERSION||source?.source!=="neon-postgresql"||
+    source?.project_id!==inventory.source.project_id||
+    (source?.branch_id!==inventory.source.branch_id&&!rotatedProduction)||
+    source?.database!=="neondb"||
+    typeof source?.endpoint_id!=="string"||!source.endpoint_id)
    fail("reviewed_source_identity_mismatch");
  assertTableInventory(snapshot.tables);
 }
