@@ -48,7 +48,7 @@ async function dbFixture(t){
 test("reviewed final tables rehearse with FK, exact SKU/JSON, source case keys and sequence high water",async t=>{
  const db=await dbFixture(t);
  const summary=await loadReviewedBusiness(db,fixture());
- assert.equal(summary.tables,53);assert.equal(summary.remaining_business_tables,31);assert.equal(summary.auth_tables_copied,0);
+ assert.equal(summary.tables,59);assert.equal(summary.remaining_business_tables,25);assert.equal(summary.auth_tables_copied,0);
  const sku=(await db.execute("SELECT sku_cong_ty,barcode,product_spec,sku_fold_key FROM fbmn_catalog__skus")).rows[0];
  assert.equal(sku.sku_cong_ty,"0001");assert.equal(sku.barcode,"00123");assert.equal(sku.product_spec,'{"exact":9007199254740993}');assert.equal(sku.sku_fold_key,"0001");
  assert.equal((await db.execute("SELECT created_at FROM fbmn_admin__audit_events")).rows[0].created_at,"2026-12-01 01:00:00.123456+00");
@@ -76,7 +76,7 @@ test("rehearsal accepts newly verified rotated production branch, rejects unveri
  const rotated={branch_id:"br-rotated-production",endpoint_id:"ep-rotated-production"};
  assert.throws(()=>prepareReviewedBusiness(fixture(rotated)),/reviewed_source_identity_mismatch/);
  assert.throws(()=>prepareReviewedBusiness(fixture({...rotated,production_branch_name:"preview",production_branch_verified:true})),/reviewed_source_identity_mismatch/);
- assert.equal(prepareReviewedBusiness(fixture({...rotated,production_branch_name:"production",production_branch_verified:true})).length,53);
+ assert.equal(prepareReviewedBusiness(fixture({...rotated,production_branch_name:"production",production_branch_verified:true})).length,59);
 });
 
 test("source defaults, generated columns, CHECK/FK, and indexes must match reviewed PostgreSQL",()=>{

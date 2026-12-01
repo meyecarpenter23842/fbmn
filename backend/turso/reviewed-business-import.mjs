@@ -16,10 +16,11 @@ const reviewed=Object.freeze([
  ...["web_app_download_settings","web_app_download_settings_audit","web_home_layout","web_home_layout_audit","web_category_display","web_category_display_audit","web_seo_settings","web_seo_settings_audit"].map(n=>"fbmn_catalog_private."+n),
  ...["articles","categories","company","dealer_information","media","products","promotions","variants"].map(n=>"fbmn_public."+n),
  ...["categories","customer_contacts","customer_price_lists","customers","price_lists","product_assets","products","sku_barcodes","sku_prices","skus","source_documents","staging_access_requests","user_access"].map(n=>"futurebook."+n),
- ...["managed_price_audit","managed_price_list_prices","managed_price_lists","price_evidence","pricebook_audit","pricebook_entries","pricebook_import_batches"].map(n=>"fbmn_catalog_private."+n)
+ ...["managed_price_audit","managed_price_list_prices","managed_price_lists","price_evidence","pricebook_audit","pricebook_entries","pricebook_import_batches"].map(n=>"fbmn_catalog_private."+n),
+ ...["contact_request_audit","contact_requests","outsourcing_request_audit","outsourcing_requests","website_chatbot_config","website_chatbot_config_audit"].map(n=>"fbmn_catalog_private."+n)
 ]);
 export const REVIEWED_TABLES=reviewed;
-const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql"]);
+const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql","008-contact-chatbot.sql"]);
 const targetName=id=>id.replace(".","__");
 const contract=new Map(inventory.tables.map(t=>[t.schema+"."+t.name,t]));
 const stmt=(sql,args=[])=>({sql,args});

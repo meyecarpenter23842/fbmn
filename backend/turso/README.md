@@ -98,3 +98,7 @@ Explicit `seo-repository.mjs` preserves Admin request validation, pagination, re
 ## DB02/DB04 — private pricebooks slice 07
 
 `migrations/007-private-pricing.sql` ports 7 private managed-price and pricebook/evidence/audit tables. VND amounts stay signed 64-bit INTEGER (including values above JS safe integer); source VAT numeric(5,4) remains decimal TEXT. Date-effective prices, customer-scoped dealer contracts, per-SKU/date uniqueness, source document, approval states and dealer/public channel constraints have schema-level guards. Reviewed 53/84 DDLs (31 remain). No public read access or price cutover; published/approved visibility and runtime date-time/writer parity remain separate gates.
+
+## DB02/DB05 — contact, outsourcing and chatbot slice 08
+
+`migrations/008-contact-chatbot.sql` reviews six private intake/audit/chatbot config schemas, including consent timestamps, approved province and customer-group values, array element type+allowlists, revision checks and JSON object config. Reviewed 59/84 DDLs (25 remain). Privacy, request retention/expiry, audit updates, source timestamp and live route rewrites still require tests. No database or production change.

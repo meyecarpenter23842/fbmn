@@ -453,3 +453,5 @@ Thứ tự mới trước DL8: DL11A (Header một hàng, logo giữa 3+3 tab, t
 **DB02/DB03 — Futurebook slice 06 (01/12/2026):** thêm 13 bảng customer/SKU/giá NET và kiểm thử thập phân chính xác, audit nguồn chứng từ, phân quyền theo Neon auth_subject. Tổng rehearsal 46/84 bảng, còn 38, chưa chuyển live API/hàm staging access hoặc import/deploy.
 
 **DB02/DB04 — Bảng giá riêng slice 07:** 7 bảng managed-price, pricebook và chứng từ được port với amount_vnd INTEGER 64-bit, numeric VAT TEXT, ngày hiệu lực và kiểm tra kênh/cấp duyệt; rehearsal 53/84, còn 31. Chưa chuyển giá NET production.
+
+**DB02/DB05 — Slice 08:** thêm 6 bảng contact, outsourcing, chatbot/nhật ký với hợp đồng kiểu dữ liệu và JSON. Tổng rehearsal 59/84, còn 25. Giữ nguyên Neon Auth, chưa deploy/import.
