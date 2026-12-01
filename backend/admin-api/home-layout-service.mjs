@@ -86,14 +86,15 @@ async function readBody(request){
  if(text.length>15000)return null;
  try{return JSON.parse(text)}catch{return null;}
 }
-export async function handleHomeLayout({request,actor,db}){
+export async function handleHomeLayout({request,actor,db,repository}){
  const url=new URL(request.url);
  if(url.pathname!=="/v1/admin/website/home-layout")return fail(404,"not_found");
  if(url.search)return fail(400,"invalid_query");
  if(!["GET","POST"].includes(request.method))return fail(405,"method_not_allowed");
- if(typeof db!=="function")return fail(503,"layout_unavailable");
+ if(repository===undefined&&typeof db!=="function")return fail(503,"layout_unavailable");
  try{
   if(request.method==="GET"){
+   if(repository!==undefined)return ok(await (await repository()).layout.get());
    const result=await db(async client=>{
     const [layout,eligible]=await Promise.all([client.query(LAYOUT_SQL),client.query(ELIGIBLE_SQL)]);
     return {layout:fromRow(layout.rows[0]),available:eligibleHomeLayout(eligible.rows)};
@@ -104,6 +105,7 @@ export async function handleHomeLayout({request,actor,db}){
   if(!body||typeof body!=="object"||Array.isArray(body))return fail(400,"invalid_layout");
   if(body.operation!=="save"&&body.operation!=="reset")return fail(400,"invalid_layout");
   if(!Number.isSafeInteger(body.revision)||body.revision<1)return fail(400,"invalid_layout");
+  if(repository!==undefined)return ok({layout:await (await repository()).layout.save(body,actor.subject)});
   const saved=await db(async client=>{
    await client.query("BEGIN");
    try{

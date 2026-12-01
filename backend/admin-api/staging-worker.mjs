@@ -5,6 +5,7 @@ import { Client } from "pg";
 import { createAdminApi } from "./handler.mjs";
 import { appDownloadMode, tursoAppDownload } from "./turso-app-download.mjs";
 import { seoMode, tursoSeo } from "./turso-seo.mjs";
+import {siteMode,tursoSiteSettings} from "./turso-website-settings.mjs";
 
 const ACCOUNT = "SELECT role::text AS role, enabled FROM fbmn_admin.principals WHERE auth_subject = $1";
 const SCOPES = "SELECT channel_code FROM fbmn_admin.principal_channels WHERE auth_subject = $1 ORDER BY channel_code";
@@ -56,13 +57,17 @@ export function createAdminStagingWorker({ createDbClient = opts => new Client(o
           return await work(client);
         } finally { await client.end(); }
       };
-      let appDownloadRepository,seoRepository;
+      let appDownloadRepository,seoRepository,homeLayoutRepository,categoryDisplayRepository;
       try {
         if(appDownloadMode(env)==="turso")appDownloadRepository=()=>tursoAppDownload(env);
         if(seoMode(env)==="turso")seoRepository=()=>tursoSeo(env);
+        if(siteMode(env,"FBMN_WEB_HOME_LAYOUT_DB")==="turso")
+          homeLayoutRepository=()=>tursoSiteSettings(env);
+        if(siteMode(env,"FBMN_WEB_CATEGORY_DISPLAY_DB")==="turso")
+          categoryDisplayRepository=()=>tursoSiteSettings(env);
       } catch { return unavailable(); }
       const api = createAdminApi({
-        appDownloadRepository,seoRepository,
+        appDownloadRepository,seoRepository,homeLayoutRepository,categoryDisplayRepository,
         allowedOrigins: env.ADMIN_ALLOWED_ORIGINS.split(",").map(s => s.trim()).filter(Boolean),
         verifyToken: token => verifyManagedNeonJwt(token, jwks, env.NEON_AUTH_ISSUER),
         loadActor: subject => db(async client => {

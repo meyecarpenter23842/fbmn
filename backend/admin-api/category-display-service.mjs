@@ -29,14 +29,15 @@ async function readBody(request){
  const body=await request.text();if(body.length>3000)return null;
  try{return JSON.parse(body)}catch{return null;}
 }
-export async function handleCategoryDisplay({request,actor,db}){
+export async function handleCategoryDisplay({request,actor,db,repository}){
  const url=new URL(request.url);
  if(url.pathname!=="/v1/admin/website/category-display")return fail(404,"not_found");
  if(url.search)return fail(400,"invalid_query");
  if(!["GET","POST"].includes(request.method))return fail(405,"method_not_allowed");
- if(typeof db!=="function")return fail(503,"display_unavailable");
+ if(repository===undefined&&typeof db!=="function")return fail(503,"display_unavailable");
  try{
   if(request.method==="GET"){
+   if(repository!==undefined)return ok({categories:await (await repository()).display.get()});
    const data=await db(async client=>{
     const [rows,eligible]=await Promise.all([client.query(LIST_SQL),client.query(ELIGIBLE_SQL)]);
     if(rows.rows.length>2000)throw Error("too_many_categories");
@@ -53,6 +54,7 @@ export async function handleCategoryDisplay({request,actor,db}){
     typeof body.categoryId!=="string"||!CATEGORY.test(body.categoryId)||
     !["family","sku"].includes(body.mode)||!Number.isSafeInteger(body.revision)||body.revision<0)
     return fail(400,"invalid_display");
+  if(repository!==undefined)return ok({category:await (await repository()).display.save(body,actor.subject)});
   const saved=await db(async client=>{
    await client.query("BEGIN");
    try{
