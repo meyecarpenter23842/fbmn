@@ -13,6 +13,22 @@ test("VPS acceptance is rehearsal-only and verifies structural counts without mo
  assert.match(s,/ROLLBACK;/);
  assert.doesNotMatch(s,/\b(?:GRANT|REVOKE|CREATE TABLE|DROP TABLE|ALTER TABLE)\b/);
 });
+test("inventory rejects extra non-system namespaces and objects in default public",()=>{
+ const s=read("verify-rehearsal-inventory.sql");
+ // Both the human-readable report and the enforced check must enumerate
+ // namespaces independently of the allowlist, including unexpected empty ones.
+ assert.equal((s.match(/WHERE n\.nspname !~ '\^pg_' AND n\.nspname<>'information_schema'/g)||[]).length,2);
+ assert.equal((s.match(/FULL OUTER JOIN actual a USING\(schema_name\)/g)||[]).length,2);
+ assert.equal((s.match(/\('public',0,0,0,0,0,0\)/g)||[]).length,2);
+ assert.doesNotMatch(s,/WHERE n\.nspname IN \(SELECT schema_name FROM expected\)/);
+ assert.match(s,/coalesce\(e\.schema_name,a\.schema_name\) AS schema_name/);
+ assert.match(s,/WHERE n\.nspname='public' AND \(/);
+ assert.match(s,/pg_class c WHERE c\.relnamespace=n\.oid/);
+ assert.match(s,/pg_proc p WHERE p\.pronamespace=n\.oid/);
+ assert.match(s,/pg_type t WHERE t\.typnamespace=n\.oid/);
+ assert.match(s,/d\.refclassid='pg_namespace'::regclass AND d\.refobjid=n\.oid/);
+ assert.match(s,/Unexpected objects in public schema/);
+});
 test("CEO ACL acceptance compares both expected and excess effective privileges and requires NOLOGIN",()=>{
  const s=read("verify-rehearsal-ceo-acl.sql");
  assert.match(s,/BEGIN READ ONLY;/);
