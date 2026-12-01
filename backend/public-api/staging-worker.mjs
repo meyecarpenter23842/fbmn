@@ -94,6 +94,13 @@ export function createStagingWorker({createDbClient}) {
             verifyProxy:(req,payload)=>verifyIntakeProof(env.DL6_PROXY_SECRET,req.headers,payload),
             limitVisitor:visitor=>env.OUTSOURCING_RATE_LIMITER.limit({key:"dl6:"+visitor}),
             submit:async data=>{
+              const mode=env.FBMN_PUBLIC_INTAKE_DB??"neon";
+              if(mode==="turso"){
+                if(typeof env.PUBLIC_INTAKE_GATEWAY?.submitOutsourcing!=="function")throw Error("intake_unavailable");
+                await env.PUBLIC_INTAKE_GATEWAY.submitOutsourcing(data);
+                return;
+              }
+              if(mode!=="neon")throw Error("intake_unavailable");
               const client=createDbClient({connectionString:env.HYPERDRIVE.connectionString,
                 connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
               try{await client.connect();
@@ -113,6 +120,13 @@ export function createStagingWorker({createDbClient}) {
             verifyProxy:(req,payload)=>verifyIntakeProof(env.DL6_PROXY_SECRET,req.headers,payload),
             limitVisitor:visitor=>env.OUTSOURCING_RATE_LIMITER.limit({key:"dl9:"+visitor}),
             submit:async data=>{
+              const mode=env.FBMN_PUBLIC_INTAKE_DB??"neon";
+              if(mode==="turso"){
+                if(typeof env.PUBLIC_INTAKE_GATEWAY?.submitContact!=="function")throw Error("intake_unavailable");
+                await env.PUBLIC_INTAKE_GATEWAY.submitContact(data);
+                return;
+              }
+              if(mode!=="neon")throw Error("intake_unavailable");
               const client=createDbClient({connectionString:env.HYPERDRIVE.connectionString,
                 connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
               try{await client.connect();

@@ -8,6 +8,7 @@ import {runChat} from "./chatbot-runtime.mjs";
 import {tursoAppDownload} from "./turso-app-download.mjs";
 import {tursoSeo} from "./turso-seo.mjs";
 import {tursoPublicRead} from "./turso-public-read.mjs";
+import {tursoPublicIntake} from "./turso-intake.mjs";
 const adminWorker=createAdminStagingWorker({});
 
 export default {
@@ -49,4 +50,11 @@ export class WebSeoGateway extends WorkerEntrypoint {
 // No HTTP SQL endpoint or arbitrary table access.
 export class PublicReadGateway extends WorkerEntrypoint {
  async queryRows(name,args=[]){return (await tursoPublicRead(this.env)).query(name,args);}
+}
+
+// Fixed intake RPC only; the public Worker checks proof and visitor rate first.
+// This internal gateway validates DTO and applies database cooldown atomically.
+export class PublicIntakeGateway extends WorkerEntrypoint {
+ async submitContact(data){return (await tursoPublicIntake(this.env)).submitContact(data);}
+ async submitOutsourcing(data){return (await tursoPublicIntake(this.env)).submitOutsourcing(data);}
 }
