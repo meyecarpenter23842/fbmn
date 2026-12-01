@@ -9,7 +9,12 @@ test("all timestamps and DATE validity checks use reviewed canonical SQLite sema
  for(const file of migrations){
   const sql=await readFile(new URL("../migrations/"+file,import.meta.url),"utf8");
   assert.doesNotMatch(sql,/%fZ','now'/);
-  utcDefaults+=(sql.match(/strftime\('%Y-%m-%dT%H:%M:%f','now'\) \|\| '000Z'/g)||[]).length;
+  const clockFloors=(sql.match(/strftime\('%Y-%m-%dT%H:%M:%f','now'\) \|\| '000Z'/g)||[]).length;
+  if(file==="011-public-views.sql"){
+   // The 14 current-time floor gates are not table DEFAULT expressions.
+   assert.equal(clockFloors,14);
+   assert.equal((sql.match(/strftime\('%Y-%m-%dT%H:%M:%f','now','\+0\.001 seconds'\) \|\| '000Z'/g)||[]).length,11);
+  }else utcDefaults+=clockFloors;
   calendarChecks+=(sql.match(/coalesce\(date\([a-z_]+,'\+0 days'\)=[a-z_]+,0\)/g)||[]).length;
  }
  assert.equal(utcDefaults,87);
