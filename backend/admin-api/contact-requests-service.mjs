@@ -17,21 +17,24 @@ async function readJson(request){
  const text=await request.text();if(text.length>2048)return null;
  try{return JSON.parse(text)}catch{return null;}
 }
-export async function handleContactRequests({request,actor,db}){
+export async function handleContactRequests({request,actor,db,repository}){
  const url=new URL(request.url);
  if(url.pathname!=="/v1/admin/website/contact-requests")return fail(404,"not_found");
  if(actor?.role!=="owner" && !(request.method==="GET" &&
    (actor?.permissions?.includes("admin.website.read")||actor?.permissions?.includes("ceo.contacts"))) &&
    !(request.method==="POST"&&actor?.permissions?.includes("admin.website.write")))return fail(403,"forbidden");
  if(!["GET","POST"].includes(request.method))return fail(405,"method_not_allowed");
- if(typeof db!=="function")return fail(503,"inbox_unavailable");
+ if(repository===undefined&&typeof db!=="function")return fail(503,"inbox_unavailable");
  try{
   if(request.method==="GET"){
    if([...url.searchParams.keys()].some(k=>k!=="page")||url.searchParams.getAll("page").length>1)
     return fail(400,"invalid_query");
    const page=url.searchParams.has("page")?Number(url.searchParams.get("page")):1;
    if(!Number.isSafeInteger(page)||page<1||page>100)return fail(400,"invalid_page");
-   const data=await db(async client=>{
+   if(repository!==undefined)return ok(await (await repository()).contact.list(page,actor.subject));
+   const data=repository!==undefined
+    ?await (await repository()).contact.change(body,actor.subject)
+    :await db(async client=>{
     await client.query("BEGIN");
     try{
      // 90-day minimization is performed whenever Owner reads the inbox.

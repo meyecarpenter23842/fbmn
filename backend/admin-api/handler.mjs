@@ -46,7 +46,7 @@ function reply(status, body, corsOrigin) {
   if (corsOrigin) headers.set("Access-Control-Allow-Origin", corsOrigin);
   return new Response(JSON.stringify(body), { status, headers });
 }
-export function createAdminApi({ verifyToken, loadActor, listChannels, recordAudit, catalogueDb, appDownloadRepository, seoRepository, homeLayoutRepository, categoryDisplayRepository, catalogueR2, catalogueBookR2, googleSecret, credentialStore, cmsPublicSurfaceReady = false, allowedOrigins = [] }) {
+export function createAdminApi({ verifyToken, loadActor, listChannels, recordAudit, catalogueDb, appDownloadRepository, seoRepository, homeLayoutRepository, categoryDisplayRepository, contactInboxRepository, outsourcingInboxRepository, catalogueR2, catalogueBookR2, googleSecret, credentialStore, cmsPublicSurfaceReady = false, allowedOrigins = [] }) {
   if (![verifyToken,loadActor,listChannels,recordAudit].every(f => typeof f === "function")) {
     throw new Error("ADM-01 dependencies required");
   }
@@ -132,6 +132,10 @@ export function createAdminApi({ verifyToken, loadActor, listChannels, recordAud
           params.repository=homeLayoutRepository;
         if(url.pathname==="/v1/admin/website/category-display"&&categoryDisplayRepository!==undefined)
           params.repository=categoryDisplayRepository;
+        if(url.pathname==="/v1/admin/website/contact-requests"&&contactInboxRepository!==undefined)
+          params.repository=contactInboxRepository;
+        if(url.pathname==="/v1/admin/website/outsourcing-requests"&&outsourcingInboxRepository!==undefined)
+          params.repository=outsourcingInboxRepository;
         if(url.pathname === "/v1/admin/website/chat-history")return handleChatHistory(params);
         if(url.pathname === "/v1/admin/website/seo")return handleSeoSettings({...params,repository:seoRepository});
         if(url.pathname === "/v1/admin/website/app-download"){
