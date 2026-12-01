@@ -66,5 +66,9 @@ test("Turso intake is opt-in, unknown modes fail closed, and no token is require
  assert.equal(publicIntakeMode({}),"neon");
  assert.throws(()=>publicIntakeMode({FBMN_PUBLIC_INTAKE_DB:"unknown"}),/intake_unavailable/);
  await assert.rejects(tursoPublicIntake({}),/intake_unavailable/);
- await assert.rejects(tursoPublicIntake({FBMN_PUBLIC_INTAKE_DB:"turso"},()=>{}),/missing_turso_configuration/);
+ await assert.rejects(tursoPublicIntake({FBMN_PUBLIC_INTAKE_DB:"turso"},()=>{}),/intake_unavailable/);
+ await assert.rejects(tursoPublicIntake({FBMN_PUBLIC_INTAKE_DB:"turso",
+  FBMN_ADMIN_CONTACT_INBOX_DB:"turso"},()=>{}),/intake_unavailable/);
+ await assert.rejects(tursoPublicIntake({FBMN_PUBLIC_INTAKE_DB:"turso",
+  FBMN_ADMIN_CONTACT_INBOX_DB:"turso",FBMN_ADMIN_OUTSOURCING_INBOX_DB:"turso"},()=>{}),/missing_turso_configuration/);
 });
