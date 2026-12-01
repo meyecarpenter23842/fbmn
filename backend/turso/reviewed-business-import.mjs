@@ -18,10 +18,11 @@ const reviewed=Object.freeze([
  ...["categories","customer_contacts","customer_price_lists","customers","price_lists","product_assets","products","sku_barcodes","sku_prices","skus","source_documents","staging_access_requests","user_access"].map(n=>"futurebook."+n),
  ...["managed_price_audit","managed_price_list_prices","managed_price_lists","price_evidence","pricebook_audit","pricebook_entries","pricebook_import_batches"].map(n=>"fbmn_catalog_private."+n),
  ...["contact_request_audit","contact_requests","outsourcing_request_audit","outsourcing_requests","website_chatbot_config","website_chatbot_config_audit"].map(n=>"fbmn_catalog_private."+n),
- ...["cms_banner_settings","cms_banner_slide_media","cms_entries","cms_entry_audit","cms_entry_media","website_catalogue_assets","website_catalogue_audit","website_catalogue_books","website_catalogue_pdfs","website_catalogue_viewer_settings","website_catalogue_viewer_settings_audit"].map(n=>"fbmn_catalog_private."+n)
+ ...["cms_banner_settings","cms_banner_slide_media","cms_entries","cms_entry_audit","cms_entry_media","website_catalogue_assets","website_catalogue_audit","website_catalogue_books","website_catalogue_pdfs","website_catalogue_viewer_settings","website_catalogue_viewer_settings_audit"].map(n=>"fbmn_catalog_private."+n),
+ ...["ceo_ads_approvals","ceo_ads_audit","ceo_ads_connections","ceo_ads_drafts","ceo_gsc_oauth_grants","ceo_inbox_reads","ceo_mail_catalog","ceo_mail_scan","ceo_push_delivery_receipts","ceo_push_events","ceo_push_subscriptions","ceo_request_reads","chat_conversations","chat_turns"].map(n=>"fbmn_catalog_private."+n)
 ]);
 export const REVIEWED_TABLES=reviewed;
-const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql","008-contact-chatbot.sql","009-cms-catalogue.sql"]);
+const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql","008-contact-chatbot.sql","009-cms-catalogue.sql","010-ceo-chat.sql"]);
 const targetName=id=>id.replace(".","__");
 const contract=new Map(inventory.tables.map(t=>[t.schema+"."+t.name,t]));
 const stmt=(sql,args=[])=>({sql,args});
