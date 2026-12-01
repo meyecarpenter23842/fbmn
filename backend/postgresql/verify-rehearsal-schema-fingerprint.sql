@@ -4,6 +4,7 @@
 -- Fingerprints include named relations, columns/defaults, unique/check/FK
 -- constraints, indexes, sequences, functions, view rules, triggers, RLS
 -- policies, internal constraint-trigger state and standalone composite types.
+-- Routine owners are compared by role name (not OID), including SECURITY DEFINER.
 -- This detects count-preserving replacements and disabled FK enforcement.
 -- Not a substitute for data hashes, privilege verification or final fresh snapshot.
 -- Refresh baseline after any approved production schema change; NEVER silently accept drift.
@@ -43,7 +44,7 @@ WITH ns AS (
  FROM pg_constraint k JOIN ns n ON n.oid=k.connamespace LEFT JOIN pg_class rel ON rel.oid=k.conrelid LEFT JOIN pg_type typ ON typ.oid=k.contypid
  UNION ALL
  SELECT n.nspname,'function',p.proname||'('||pg_get_function_identity_arguments(p.oid)||')',
- jsonb_build_object('ddl',pg_get_functiondef(p.oid),'kind',p.prokind,'security_definer',p.prosecdef,'volatility',p.provolatile,'parallel',p.proparallel)::text
+ jsonb_build_object('ddl',pg_get_functiondef(p.oid),'owner',pg_get_userbyid(p.proowner),'kind',p.prokind,'security_definer',p.prosecdef,'volatility',p.provolatile,'parallel',p.proparallel)::text
  FROM pg_proc p JOIN ns n ON n.oid=p.pronamespace
  UNION ALL
  SELECT n.nspname,'sequence',c.relname,
@@ -92,14 +93,14 @@ WITH ns AS (
  ('fbmn_admin','constraint',56,'fa554d4e3c93163989056ff6dee14ff9'),
  ('fbmn_admin','constraint_trigger',22,'c81c726ef0daf7c0006da1a0ce582f1d'),
  ('fbmn_admin','custom_type',1,'9cb5f93536a12707c0bf93edd83d317f'),
- ('fbmn_admin','function',2,'c0dfdf7f471288f95cde21dfd5663386'),
+ ('fbmn_admin','function',2,'625b662006165f35a2ee5c0484a64014'),
  ('fbmn_admin','index',12,'6e1f49d24bd54ee4b4dc4a1a55b91360'),
  ('fbmn_admin','relation',11,'b6c8fcd89e85090b47c45c574d416458'),
  ('fbmn_admin','sequence',3,'088d288e4a8b1b16cef0c3ffd1755516'),
  ('fbmn_catalog','column',70,'ddd1985cd7aef1dd3406d1fd5bb823d7'),
  ('fbmn_catalog','constraint',94,'46c89b916e9b0cefa005619b8c3dbe69'),
  ('fbmn_catalog','constraint_trigger',36,'7fd29d1f274d2fc1b8f45fb15ef8c5a1'),
- ('fbmn_catalog','function',1,'8c97ab5cf98e6efc462a2899621678c5'),
+ ('fbmn_catalog','function',1,'6793965a9f512466452f244f1f5ce1c3'),
  ('fbmn_catalog','index',22,'aed515aa59abca469f023c34895cc759'),
  ('fbmn_catalog','relation',12,'beeb7e08c9f34e75366e92a1f1895001'),
  ('fbmn_catalog','sequence',3,'7fe5161c743ea7b201807aab7a779338'),
@@ -112,14 +113,14 @@ WITH ns AS (
  ('fbmn_public','column',239,'7d21be1e01809b45d380f7a89ded7bfa'),
  ('fbmn_public','constraint',97,'69898a74ab605841bc4ea98fe1f20eb1'),
  ('fbmn_public','constraint_trigger',12,'2d2168ec190935749a8d92ed89ef8923'),
- ('fbmn_public','function',2,'5d7ab76fb7b3569ec48f3f6633d69adc'),
+ ('fbmn_public','function',2,'33284c5210e2713261e0aba070709c90'),
  ('fbmn_public','index',15,'478c4d8dc14d021a944328c07ed82cea'),
  ('fbmn_public','relation',31,'0d09499810ca03c4efddce6f2275869a'),
  ('fbmn_public','rule',23,'a42f3beb2788d74872e071b1624efa29'),
  ('futurebook','column',115,'b61514bb972993c52606cd8e96829eb1'),
  ('futurebook','constraint',160,'04d5264af2447cc168e64da4d1cea4be'),
  ('futurebook','constraint_trigger',62,'0f4b7443637c9ceb489bc861d33dc515'),
- ('futurebook','function',3,'fae229a66d7f58aa7b06f391fef05cd3'),
+ ('futurebook','function',3,'db5d074c115a38d0e73de2327d9cebf8'),
  ('futurebook','index',35,'42b7407b1eb778c2d9ffad8d1c2ccf71'),
  ('futurebook','relation',13,'8c31140ef74b79b28c9a1f6aeb45b609')
 )

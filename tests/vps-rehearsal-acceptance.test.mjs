@@ -40,6 +40,9 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/pg_get_indexdef/);
  assert.match(s,/pg_get_constraintdef/);
  assert.match(s,/pg_get_functiondef/);
+ // Function DDL omits the execution owner. Capture the stable role name,
+ // not the OID, for every routine (including SECURITY DEFINER).
+ assert.match(s,/'ddl',pg_get_functiondef\(p\.oid\),'owner',pg_get_userbyid\(p\.proowner\),'kind',p\.prokind/);
  assert.match(s,/pg_get_triggerdef/);
  assert.match(s,/WHERE t\.tgisinternal/);
  assert.match(s,/t\.tgenabled/);
