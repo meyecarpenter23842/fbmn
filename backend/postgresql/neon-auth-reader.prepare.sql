@@ -56,9 +56,12 @@ BEGIN
          OR has_any_column_privilege(reader,c.oid,'INSERT,UPDATE,REFERENCES'))) THEN
     RAISE EXCEPTION 'Unexpected non-system relation privileges';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind='S'
-        AND has_sequence_privilege(reader,c.oid,'SELECT,USAGE,UPDATE')) THEN
+  -- The planner may evaluate has_sequence_privilege before a relkind predicate.
+  -- Materialize only sequence OIDs first: non-sequence relations raise SQLSTATE 42809.
+  IF EXISTS (WITH seq AS MATERIALIZED (
+      SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind='S')
+      SELECT 1 FROM seq WHERE has_sequence_privilege(reader,oid,'SELECT,USAGE,UPDATE')) THEN
     RAISE EXCEPTION 'Unexpected non-system sequence privileges';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace

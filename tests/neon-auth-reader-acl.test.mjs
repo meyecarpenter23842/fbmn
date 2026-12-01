@@ -8,7 +8,8 @@ test("Neon Auth reader grants only the four identity columns; guards cover every
  assert.doesNotMatch(sql,/n\.nspname IN \(/);
  assert.equal((sql.match(/n\.nspname !~ '\^pg_' AND n\.nspname <> 'information_schema'/g)||[]).length,4);
  assert.match(sql,/has_any_column_privilege\(reader,c\.oid,'SELECT'\)/);
- assert.match(sql,/has_sequence_privilege\(reader,c\.oid,'SELECT,USAGE,UPDATE'\)/);
+ assert.match(sql,/WITH seq AS MATERIALIZED \(\s*SELECT c\.oid FROM pg_class c JOIN pg_namespace n ON n\.oid=c\.relnamespace\s*WHERE n\.nspname !~ '\^pg_' AND n\.nspname <> 'information_schema' AND c\.relkind='S'\)\s*SELECT 1 FROM seq WHERE has_sequence_privilege\(reader,oid,'SELECT,USAGE,UPDATE'\)/);
+ assert.equal((sql.match(/has_sequence_privilege\(/g)||[]).length,1);
  assert.match(sql,/has_schema_privilege\(reader,n\.oid,'USAGE'\) AND has_function_privilege\(reader,p\.oid,'EXECUTE'\)/);
  assert.match(sql,/has_database_privilege\(reader,current_database\(\),'CREATE'\)/);
  assert.match(sql,/has_schema_privilege\(reader,n\.oid,'CREATE'\)/);

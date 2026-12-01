@@ -42,7 +42,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          if git diff --quiet HEAD^1 HEAD -- backend/postgresql/ tests/vps-rehearsal-acceptance.test.mjs .github/workflows/ci.yml; then
+          if git diff --quiet HEAD^1 HEAD -- backend/postgresql/ tests/vps-rehearsal-acceptance.test.mjs tests/neon-auth-reader-acl.test.mjs .github/workflows/ci.yml; then
             echo 'No PostgreSQL acceptance changes; skip isolated runtime test.'
             exit 0
           fi
@@ -191,6 +191,62 @@ jobs:
           { sed '/^SET LOCAL ROLE neondb_owner;/,$d' backend/postgresql/verify-rehearsal-neon-auth.sql; echo 'ROLLBACK;'; } | auth_psql > "$output" 2>&1
           grep -Fq 'Auth FDW local security configuration PASS' "$output"
           echo 'Auth FDW complete local security options runtime tests PASS (no network)'
+          # Test the exact SOURCE reader script, not just the local bridge.
+          # Separate database on the same disposable, network-isolated PG18.7 container.
+          # neondb_owner needs CREATEROLE only for this synthetic source fixture.
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+          ALTER ROLE neondb_owner CREATEROLE;
+          CREATE DATABASE neondb OWNER neondb_owner TEMPLATE template0;
+          SQL
+          reader_psql() {
+            docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d neondb "$@"
+          }
+          reader_psql <<'SQL'
+          SET ROLE neondb_owner;
+          CREATE SCHEMA neon_auth;
+          CREATE TABLE neon_auth."user" (
+            id uuid NOT NULL, name text NOT NULL, email text NOT NULL,
+            "emailVerified" boolean NOT NULL, private_note text
+          );
+          CREATE SCHEMA fbmn_catalog;
+          CREATE TABLE fbmn_catalog.categories(id integer);
+          CREATE SEQUENCE fbmn_catalog.category_seq;
+          CREATE FUNCTION fbmn_catalog.unexpected_routine() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+          REVOKE EXECUTE ON FUNCTION fbmn_catalog.unexpected_routine() FROM PUBLIC;
+          GRANT USAGE ON SCHEMA fbmn_catalog TO PUBLIC;
+          SQL
+          run_reader_prepare() {
+            { printf 'SET ROLE neondb_owner;\n'; cat backend/postgresql/neon-auth-reader.prepare.sql; } | reader_psql
+          }
+          reject_reader() {
+            local expected="$1"
+            if run_reader_prepare > "$output" 2>&1; then
+              echo 'ERROR: unsafe source reader accepted'; exit 1
+            fi
+            if ! grep -Fq "$expected" "$output"; then cat "$output"; exit 1; fi
+            test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_vps_auth_reader'")" = 0
+          }
+          # A PUBLIC sequence grant must fail for the intended ACL reason, not
+          # the previous 42809 error caused by scanning ordinary tables.
+          reader_psql -c 'GRANT USAGE ON SEQUENCE fbmn_catalog.category_seq TO PUBLIC'
+          reject_reader 'Unexpected non-system sequence privileges'
+          reader_psql -c 'REVOKE USAGE ON SEQUENCE fbmn_catalog.category_seq FROM PUBLIC'
+          reader_psql -c 'GRANT SELECT ON fbmn_catalog.categories TO PUBLIC'
+          reject_reader 'Unexpected non-system relation privileges'
+          reader_psql -c 'REVOKE SELECT ON fbmn_catalog.categories FROM PUBLIC'
+          reader_psql -c 'GRANT SELECT (private_note) ON neon_auth."user" TO PUBLIC'
+          reject_reader 'Unexpected Auth column access'
+          reader_psql -c 'REVOKE SELECT (private_note) ON neon_auth."user" FROM PUBLIC'
+          reader_psql -c 'GRANT EXECUTE ON FUNCTION fbmn_catalog.unexpected_routine() TO PUBLIC'
+          reject_reader 'Unexpected callable non-system routines'
+          reader_psql -c 'REVOKE EXECUTE ON FUNCTION fbmn_catalog.unexpected_routine() FROM PUBLIC'
+          # The reviewed source script must now commit successfully with ordinary
+          # tables AND a sequence present, without granting full table access.
+          run_reader_prepare
+          test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_vps_auth_reader' AND NOT rolcanlogin AND NOT rolinherit")" = 1
+          test "$(reader_psql -qAt -c "SELECT has_table_privilege('fbmn_vps_auth_reader','neon_auth.\"user\"','SELECT')")" = f
+          test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_attribute WHERE attrelid='neon_auth.\"user\"'::regclass AND attnum>0 AND NOT attisdropped AND has_column_privilege('fbmn_vps_auth_reader',attrelid,attnum,'SELECT')")" = 4
+          echo 'Neon Auth source reader exact SQL runtime and negative ACL tests PASS (no network)'
       - name: Build Next.js
         run: npm run build
         env:
