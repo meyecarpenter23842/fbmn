@@ -26,7 +26,7 @@ test("SEO02B migration grants only private Owner writer and has audit",()=>{
  assert.match(src,/web_seo_settings_audit/);
  assert.match(src,/REVOKE ALL ON/);
  assert.doesNotMatch(src,/GRANT (SELECT|INSERT) ON fbmn_catalog_private\.web_seo_settings TO fbmn_public_reader/);
- assert.match(read("backend/admin-api/handler.mjs"),/handleSeoSettings\(params\)/);
+ assert.match(read("backend/admin-api/handler.mjs"),/handleSeoSettings\(\{\.\.\.params,repository:seoRepository\}\)/);
 });
 
 test("SEO02B limits GET to bounded pages without exposing private other data",async()=>{
