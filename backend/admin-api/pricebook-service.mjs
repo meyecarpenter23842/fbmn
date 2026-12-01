@@ -131,7 +131,7 @@ export async function handlePricebook({request,actor,db,repository}){
     return reply(200,saved);
   }catch(e){
     if(e?.code==="23505"||e?.code==="23503"||e?.code==="23514"||
-       (typeof e?.code==="string"&&e.code.startsWith("SQLITE_CONSTRAINT"))||
+       ["SQLITE_CONSTRAINT_UNIQUE","SQLITE_CONSTRAINT_PRIMARYKEY","SQLITE_CONSTRAINT_FOREIGNKEY","SQLITE_CONSTRAINT_CHECK","SQLITE_CONSTRAINT_NOTNULL"].includes(e?.code)||
        e?.message==="pricebook_conflict")return error(409,"pricebook_conflict");
     return error(503,"pricebook_unavailable");
   }
