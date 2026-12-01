@@ -162,6 +162,13 @@ test("final import rejects stale archives even if flags were set after taking th
  const mismatched={...frozen,source_transaction_started_at:"2026-12-01T00:00:00.000001Z"};
  assert.throws(()=>assertFreezePrecedesSnapshot(mismatched,"2026-11-30T22:00:00.000000Z"),/reviewed_snapshot_not_frozen_at_export/);
  assert.equal(assertFreezePrecedesSnapshot(mismatched,FROZEN_AT).source_frozen_at,FROZEN_AT);
+ // Operator clock can lag behind PostgreSQL without invalidating the
+ // source-side proof: freeze time <= PostgreSQL transaction start.
+ const laggingHost={...mismatched,exported_at:"2026-11-30T23:58:00.000Z"};
+ assert.equal(assertFreezePrecedesSnapshot(laggingHost,FROZEN_AT).source_transaction_started_at,
+  mismatched.source_transaction_started_at);
+ const noHostClock={...mismatched,exported_at:undefined};
+ assert.equal(assertFreezePrecedesSnapshot(noHostClock,FROZEN_AT).source_frozen_at,FROZEN_AT);
  assert.equal(canonicalFreezeInstant("2026-12-01T00:00:00.123Z"),"2026-12-01T00:00:00.123000Z");
  for(const invalid of ["2026-02-30T00:00:00.000Z","2026-12-01T28:00:00.000Z",
    "2026-12-01 00:00:00Z","2026-12-01T00:00:00Z"]){

@@ -18,9 +18,7 @@ export function assertFreezePrecedesSnapshot(metadata,frozenAt){
   fail("reviewed_snapshot_not_frozen_at_export");
  const started=canonicalFreezeInstant(metadata.source_transaction_started_at);
  if(marked>started)fail("reviewed_snapshot_predates_source_freeze");
- // JS exported_at is only a secondary sanity check; the authoritative
- // boundary is the PostgreSQL server clock at BEGIN of repeatable-read export.
- const finished=canonicalFreezeInstant(metadata.exported_at);
- if(started>finished)fail("reviewed_snapshot_clock_inconsistent");
+ // Compare only source-side/frozen instants. 'exported_at' is stamped on
+ // the operator machine and must never gate correctness across unsynced clocks.
  return {source_frozen_at:marked,source_transaction_started_at:started};
 }
