@@ -52,6 +52,33 @@ FROM pg_catalog.pg_indexes
 WHERE schemaname NOT IN ('pg_catalog','information_schema')
 ORDER BY schemaname,tablename,indexname`;
 
+// Sequence state is not transactional in PostgreSQL. Capture it after row
+// reads, retain it inside the encrypted snapshot, and freeze writers before
+// any final cutover. No sequence is advanced or changed by this reader.
+const BUSINESS_SEQUENCES = `
+SELECT n.nspname AS schema_name,c.relname AS table_name,a.attname AS column_name,
+       ns.nspname AS sequence_schema,s.relname AS sequence_name,
+       ps.seqincrement::text AS increment,ps.seqcycle AS cycle
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+JOIN pg_depend d ON d.refobjid=c.oid AND d.refobjsubid=a.attnum
+ AND d.classid='pg_class'::regclass AND d.refclassid='pg_class'::regclass AND d.deptype IN ('a','i')
+JOIN pg_class s ON s.oid=d.objid AND s.relkind='S'
+JOIN pg_namespace ns ON ns.oid=s.relnamespace
+JOIN pg_sequence ps ON ps.seqrelid=s.oid
+WHERE n.nspname IN ('fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook')
+ORDER BY 1,2,3`;
+export async function captureBusinessSequences(client) {
+  const sequences=[];
+  for(const s of (await client.query(BUSINESS_SEQUENCES)).rows){
+    const result=await client.query("SELECT last_value::text AS last_value,is_called FROM "+quoteIdentifier(s.sequence_schema)+"."+quoteIdentifier(s.sequence_name));
+    if(result.rows.length!==1||!/^[-]?\d+$/.test(result.rows[0].last_value)||typeof result.rows[0].is_called!=="boolean")
+      throw Error("sequence_state_unavailable");
+    sequences.push({...s,last_value:result.rows[0].last_value,is_called:result.rows[0].is_called});
+  }
+  return sequences;
+}
+
 export async function exportNeon(client,source) {
   if (!source?.project_id || !source?.branch_id || !source?.endpoint_id || !source?.database)
     throw new Error("production_source_not_verified");
@@ -93,12 +120,13 @@ export async function exportNeon(client,source) {
       skus: (await client.query("SELECT sku_cong_ty, upper(sku_cong_ty) AS fold_key FROM fbmn_catalog.skus ORDER BY sku_cong_ty")).rows,
       categories: (await client.query("SELECT id::text AS id, lower(category_label) AS fold_key FROM fbmn_catalog.categories ORDER BY id")).rows
     };
+    const identitySequences=await captureBusinessSequences(client);
     const snapshot = createSnapshot({
       exported_at: new Date().toISOString(), source: "neon-postgresql",
       database: meta.rows[0].database, role: meta.rows[0].runtime_role,
       project_id: source.project_id, branch_id: source.branch_id, endpoint_id: source.endpoint_id,
       objects: objects.rows, constraints: constraints.rows, indexes: indexes.rows,
-      catalogue_index_keys: catalogueKeys,
+      catalogue_index_keys: catalogueKeys, identity_sequences: identitySequences,
       warning: "Data snapshot only; Postgres functions/Auth/roles cannot run in Turso without porting."
     }, exported);
     validateSnapshot(snapshot);
