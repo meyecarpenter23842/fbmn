@@ -13,13 +13,14 @@
 BEGIN READ ONLY;
 SET LOCAL statement_timeout='30s';
 DO $fingerprint$
-DECLARE d record; mismatch_count int := 0;
+-- Keep PL/pgSQL variables distinct from all SQL relation/column aliases.
+DECLARE v_schema_drift record; v_mismatch_count int := 0;
 BEGIN
  IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres' OR
     current_setting('server_version_num')::int<180007 THEN
    RAISE EXCEPTION 'Wrong rehearsal database, postgres role, or PostgreSQL version';
  END IF;
- FOR d IN
+ FOR v_schema_drift IN
 
 WITH ns AS (
  SELECT oid,nspname,nspowner FROM pg_namespace
@@ -33,9 +34,9 @@ WITH ns AS (
  SELECT n.nspname,'schema',n.nspname,jsonb_build_object('owner',pg_get_userbyid(n.nspowner))::text FROM ns n
  UNION ALL
  SELECT n.nspname,'column',c.relname||'.'||lpad(a.attnum::text,4,'0')||'.'||a.attname,
- jsonb_build_object('type',format_type(a.atttypid,a.atttypmod),'not_null',a.attnotnull,'identity',a.attidentity,'generated',a.attgenerated,'default',pg_get_expr(d.adbin,d.adrelid),'collation',CASE WHEN a.attcollation<>0 THEN (SELECT nn.nspname||'.'||co.collname FROM pg_collation co JOIN pg_namespace nn ON nn.oid=co.collnamespace WHERE co.oid=a.attcollation) END,'inhcount',a.attinhcount,'islocal',a.attislocal,'dimensions',a.attndims,'storage',a.attstorage,'compression',a.attcompression)::text
+ jsonb_build_object('type',format_type(a.atttypid,a.atttypmod),'not_null',a.attnotnull,'identity',a.attidentity,'generated',a.attgenerated,'default',pg_get_expr(ad.adbin,ad.adrelid),'collation',CASE WHEN a.attcollation<>0 THEN (SELECT nn.nspname||'.'||co.collname FROM pg_collation co JOIN pg_namespace nn ON nn.oid=co.collnamespace WHERE co.oid=a.attcollation) END,'inhcount',a.attinhcount,'islocal',a.attislocal,'dimensions',a.attndims,'storage',a.attstorage,'compression',a.attcompression)::text
  FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN ns n ON n.oid=c.relnamespace
- LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+ LEFT JOIN pg_attrdef ad ON ad.adrelid=a.attrelid AND ad.adnum=a.attnum
  WHERE a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','m','v','f','c')
  UNION ALL
  SELECT n.nspname,'index',c.relname,
@@ -140,12 +141,12 @@ SELECT coalesce(e.schema_name,a.schema_name) AS schema_name,
 FROM expected e FULL OUTER JOIN actual a USING (schema_name,kind)
 WHERE e.object_count IS DISTINCT FROM a.object_count OR e.definition_md5 IS DISTINCT FROM a.definition_md5
  LOOP
-   mismatch_count:=mismatch_count+1;
+   v_mismatch_count:=v_mismatch_count+1;
    RAISE NOTICE 'Schema drift %.%: expected count=% md5=%, actual count=% md5=%',
-     d.schema_name,d.kind,d.expected_count,d.expected_md5,d.actual_count,d.actual_md5;
+     v_schema_drift.schema_name,v_schema_drift.kind,v_schema_drift.expected_count,v_schema_drift.expected_md5,v_schema_drift.actual_count,v_schema_drift.actual_md5;
  END LOOP;
- IF mismatch_count>0 THEN
-   RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot (% category mismatches)',mismatch_count;
+ IF v_mismatch_count>0 THEN
+   RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot (% category mismatches)',v_mismatch_count;
  END IF;
  RAISE NOTICE 'Exact Neon schema fingerprint PASS (% manifest categories)',39;
 END

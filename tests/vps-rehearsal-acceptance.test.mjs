@@ -53,6 +53,13 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/pg_policy/);
  assert.match(s,/pg_sequence/);
  assert.match(s,/pg_attribute/);
+ // Live rehearsal exposed a PL/pgSQL record named d shadowing pg_attrdef d.
+ // Prefix loop variables and keep the SQL default-expression alias separate.
+ assert.match(s,/DECLARE v_schema_drift record; v_mismatch_count int := 0;/);
+ assert.match(s,/FOR v_schema_drift IN/);
+ assert.match(s,/LEFT JOIN pg_attrdef ad ON ad\.adrelid=a\.attrelid AND ad\.adnum=a\.attnum/);
+ assert.match(s,/pg_get_expr\(ad\.adbin,ad\.adrelid\)/);
+ assert.doesNotMatch(s,/\b(?:DECLARE|FOR) d\b/);
  assert.match(s,/pg_type/);
  assert.match(s,/obj\|\| E'\\t'\|\|def/);
  assert.match(s,/md5\(string_agg/);

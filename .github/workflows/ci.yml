@@ -23,6 +23,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2 # compare PR merge commit to its base for PostgreSQL runtime test
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -35,6 +36,37 @@ jobs:
         run: npm run typecheck
       - name: Unit and foundation smoke tests
         run: npm test
+      - name: Execute PostgreSQL rehearsal fingerprint on isolated empty database
+        if: github.event_name == 'pull_request'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if git diff --quiet HEAD^1 HEAD -- backend/postgresql/ tests/vps-rehearsal-acceptance.test.mjs .github/workflows/ci.yml; then
+            echo 'No PostgreSQL acceptance changes; skip isolated runtime test.'
+            exit 0
+          fi
+          name="fbmn-pg-fingerprint-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --network none \
+            -e POSTGRES_DB=fbmn_rehearsal -e POSTGRES_HOST_AUTH_METHOD=trust \
+            postgres:18.7 -c listen_addresses='' >/dev/null
+          for attempt in $(seq 1 60); do
+            if docker exec "$name" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres -d fbmn_rehearsal' >/dev/null 2>&1; then break; fi
+            if [ "$attempt" -eq 60 ]; then docker logs "$name"; exit 1; fi
+            sleep 1
+          done
+          # Execute the exact committed DO block on real PostgreSQL, not only the SELECT or a regex.
+          # An empty disposable DB must fail for missing expected schema objects, not alias resolution.
+          output=$(mktemp)
+          if docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/verify-rehearsal-schema-fingerprint.sql > "$output" 2>&1; then
+            cat "$output"; echo 'ERROR: empty database unexpectedly accepted'; exit 1
+          fi
+          cat "$output"
+          grep -Fq 'Rehearsal schema differs from exact Neon structural snapshot (39 category mismatches)' "$output"
+          test "$(grep -Fc 'Schema drift ' "$output")" -eq 39
+          if grep -Eq 'record .* is not assigned yet|column reference .* is ambiguous' "$output"; then exit 1; fi
+          echo 'PostgreSQL 18.7 fingerprint runtime negative test PASS'
       - name: Build Next.js
         run: npm run build
         env:
