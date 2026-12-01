@@ -1,6 +1,5 @@
-// Compile-only rehearsal template. Do not publish until a dedicated read-only
-// Hyperdrive binding and protected HTTPS endpoint have been configured and reviewed.
-// No connection to production, no cron, no R2, no public route in this draft.
+// Owner-approved isolated read-only rehearsal binding; no public route by default.
+// Deploy only the exact reviewed bundle; require the separate OPS secret before any HTTP test.
 {
   "name": "fbmn-db-ops-rehearsal",
   "main": "./ops-worker-entry.mjs",
@@ -8,6 +7,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  "hyperdrive": [{"binding":"OPS_HYPERDRIVE","id":"c315e8bae94a4869acfbe4f49946b498"}],
   "ratelimits": [
     {"name":"OPS_RATE_LIMITER","namespace_id":"2026120101","simple":{"limit":10,"period":60}}
   ]
