@@ -1,0 +1,102 @@
+{
+  "source": {
+    "project_id": "lively-paper-20200386",
+    "schema": "fbmn_public",
+    "baseline_branch": "br-nameless-night-b5xnk5qx",
+    "purpose": "Read-only PostgreSQL pg_get_viewdef(oid,true), reviewed before cutover"
+  },
+  "views": {
+    "v_articles": {
+      "pg_md5": "e7bcf334a31d175409c80670b93d6823",
+      "definition": " SELECT slug,\n    title,\n    summary,\n    paragraphs,\n    published_at\n   FROM fbmn_public.articles\n  WHERE verified_at IS NOT NULL AND approved_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP AND (withdrawn_at IS NULL OR withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_catalogue_ready_assets": {
+      "pg_md5": "310b53634c175f9acd11178d0c861729",
+      "definition": " SELECT a.id,\n    a.book_id,\n    a.kind,\n    a.sort_order,\n    a.r2_key,\n    a.byte_size,\n    a.width,\n    a.height\n   FROM fbmn_catalog_private.website_catalogue_assets a\n     JOIN fbmn_public.v_catalogue_ready_books b ON b.id = a.book_id;"
+    },
+    "v_catalogue_ready_books": {
+      "pg_md5": "fd8b8134a545842f8a8b6a21583dd704",
+      "definition": " SELECT id,\n    title,\n    edition,\n    updated_at\n   FROM fbmn_catalog_private.website_catalogue_books b\n  WHERE state = 'ready'::text AND ((EXISTS ( SELECT 1\n           FROM fbmn_catalog_private.website_catalogue_assets a\n          WHERE a.book_id = b.id AND a.kind = 'page'::text)) OR (EXISTS ( SELECT 1\n           FROM fbmn_catalog_private.website_catalogue_pdfs p\n          WHERE p.book_id = b.id AND p.visible = true)));"
+    },
+    "v_catalogue_ready_pdfs": {
+      "pg_md5": "9065112ae0bc61db9f91cfe79599eff5",
+      "definition": " SELECT p.book_id,\n    p.r2_key,\n    p.byte_size,\n    p.mime_type,\n    p.download_enabled\n   FROM fbmn_catalog_private.website_catalogue_pdfs p\n     JOIN fbmn_public.v_catalogue_ready_books b ON b.id = p.book_id\n  WHERE p.visible = true AND p.mime_type = 'application/pdf'::text;"
+    },
+    "v_catalogue_viewer_settings": {
+      "pg_md5": "b895a44961587442ba60ceee6ce434b2",
+      "definition": " SELECT flip_duration_ms,\n    sound_enabled,\n    shadow_opacity,\n    sound_volume\n   FROM fbmn_catalog_private.website_catalogue_viewer_settings\n  WHERE singleton = true;"
+    },
+    "v_categories": {
+      "pg_md5": "a813efd8e5a7f6faaa18e6955ec8e2fb",
+      "definition": " SELECT id,\n    slug,\n    name,\n    product_group,\n    sort_order\n   FROM fbmn_public.categories\n  WHERE verified_at IS NOT NULL AND approved_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP AND (withdrawn_at IS NULL OR withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_cms_web_banner_slide_images": {
+      "pg_md5": "d8b9351094da835b851308dcf27a4aa2",
+      "definition": " SELECT m.entry_id::text AS id,\n    m.slide_no::integer AS slide_no,\n    m.device,\n    m.r2_key\n   FROM fbmn_catalog_private.cms_banner_slide_media m\n     JOIN fbmn_public.v_cms_web_banner_slides s ON s.id = m.entry_id::text AND s.slide_no = m.slide_no\n  WHERE (m.device = ANY (ARRAY['desktop'::text, 'mobile'::text])) AND m.r2_key ~ '^cms/[0-9a-f-]{36}/public_web/(desktop|mobile)/[0-9a-f-]{36}\\.webp$'::text;"
+    },
+    "v_cms_web_banner_slides": {
+      "pg_md5": "aa84e61ce5acff542390d88ecbcf9f5e",
+      "definition": " SELECT e.id,\n    1 AS slide_no,\n    COALESCE(array_position(s.slide_order::integer[], 1), 1) AS ordinal,\n    COALESCE(s.enabled, true) AS enabled,\n    COALESCE(s.autoplay, true) AS autoplay,\n    COALESCE(s.effect, 'fade-slide'::text) AS effect,\n    COALESCE(s.interval_ms, 7000) AS interval_ms,\n    COALESCE(s.duration_ms, 480) AS duration_ms\n   FROM fbmn_public.v_cms_web_entries e\n     LEFT JOIN fbmn_catalog_private.cms_banner_settings s ON s.entry_id = e.id::uuid\n  WHERE e.kind = 'banner'::text AND e.slot = 'home.hero'::text\nUNION ALL\n SELECT e.id,\n    m.slide_no::integer AS slide_no,\n    COALESCE(array_position(s.slide_order, m.slide_no), m.slide_no::integer) AS ordinal,\n    COALESCE(s.enabled, true) AS enabled,\n    COALESCE(s.autoplay, true) AS autoplay,\n    COALESCE(s.effect, 'fade-slide'::text) AS effect,\n    COALESCE(s.interval_ms, 7000) AS interval_ms,\n    COALESCE(s.duration_ms, 480) AS duration_ms\n   FROM fbmn_public.v_cms_web_entries e\n     JOIN fbmn_catalog_private.cms_banner_slide_media m ON m.entry_id = e.id::uuid AND m.device = 'desktop'::text\n     JOIN fbmn_catalog_private.cms_banner_slide_media mobile ON mobile.entry_id = m.entry_id AND mobile.slide_no = m.slide_no AND mobile.device = 'mobile'::text\n     LEFT JOIN fbmn_catalog_private.cms_banner_settings s ON s.entry_id = e.id::uuid\n  WHERE e.kind = 'banner'::text AND e.slot = 'home.hero'::text;"
+    },
+    "v_cms_web_entries": {
+      "pg_md5": "8b0a48a3c07f61780451743d46ab3456",
+      "definition": " SELECT id::text AS id,\n    kind,\n    slug,\n    title,\n    summary,\n    paragraphs,\n    cta_url,\n    placements ->> 'public_web'::text AS slot,\n    sort_order,\n    published_at,\n    starts_at,\n    ends_at,\n    popup_delay_seconds,\n    popup_cooldown_minutes,\n    popup_max_per_session,\n    (EXISTS ( SELECT 1\n           FROM fbmn_catalog_private.cms_entry_media m\n          WHERE m.entry_id = c.id AND m.channel = 'public_web'::text AND m.device = 'desktop'::text AND m.mime_type = 'image/webp'::text)) AS has_desktop,\n    (EXISTS ( SELECT 1\n           FROM fbmn_catalog_private.cms_entry_media m\n          WHERE m.entry_id = c.id AND m.channel = 'public_web'::text AND m.device = 'mobile'::text AND m.mime_type = 'image/webp'::text)) AS has_mobile\n   FROM fbmn_catalog_private.cms_entries c\n  WHERE status = 'published'::text AND channel_targets @> ARRAY['public_web'::text] AND source_ref <> ''::text AND verified_at IS NOT NULL AND approved_at IS NOT NULL AND verified_at <= CURRENT_TIMESTAMP AND approved_at <= CURRENT_TIMESTAMP AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP AND (starts_at IS NULL OR starts_at <= CURRENT_TIMESTAMP) AND (ends_at IS NULL OR ends_at >= CURRENT_TIMESTAMP) AND (withdrawn_at IS NULL OR withdrawn_at > CURRENT_TIMESTAMP) AND jsonb_typeof(placements) = 'object'::text AND\n        CASE kind\n            WHEN 'banner'::text THEN (placements ->> 'public_web'::text) = ANY (ARRAY['home.hero'::text, 'home.after_products'::text, 'category.header'::text])\n            WHEN 'popup'::text THEN (placements ->> 'public_web'::text) = ANY (ARRAY['home.entry'::text, 'category.entry'::text, 'all.entry'::text])\n            WHEN 'article'::text THEN (placements ->> 'public_web'::text) = ANY (ARRAY['news.list'::text, 'home.news_featured'::text])\n            WHEN 'promotion'::text THEN (placements ->> 'public_web'::text) = ANY (ARRAY['promotions.list'::text, 'home.promotion_featured'::text])\n            ELSE false\n        END AND ((kind <> ALL (ARRAY['banner'::text, 'popup'::text])) OR (EXISTS ( SELECT 1\n           FROM fbmn_catalog_private.cms_entry_media m\n          WHERE m.entry_id = c.id AND m.channel = 'public_web'::text AND m.device = 'desktop'::text AND m.mime_type = 'image/webp'::text)) AND (EXISTS ( SELECT 1\n           FROM fbmn_catalog_private.cms_entry_media m\n          WHERE m.entry_id = c.id AND m.channel = 'public_web'::text AND m.device = 'mobile'::text AND m.mime_type = 'image/webp'::text))) AND (kind <> 'promotion'::text OR ends_at IS NOT NULL);"
+    },
+    "v_cms_web_images": {
+      "pg_md5": "49f92ab444fa97b2180bc0d8510bcf71",
+      "definition": " SELECT m.entry_id::text AS id,\n    m.device,\n    m.r2_key\n   FROM fbmn_catalog_private.cms_entry_media m\n     JOIN fbmn_public.v_cms_web_entries e ON e.id = m.entry_id::text\n  WHERE m.channel = 'public_web'::text AND (m.device = ANY (ARRAY['desktop'::text, 'mobile'::text])) AND m.mime_type = 'image/webp'::text AND m.r2_key ~ '^cms/[0-9a-f-]{36}/public_web/(desktop|mobile)/[0-9a-f-]{36}\\.webp$'::text;"
+    },
+    "v_company": {
+      "pg_md5": "e43787291896980532701fcce686e6dc",
+      "definition": " SELECT legal_name,\n    address,\n    phone,\n    email,\n    hours\n   FROM fbmn_public.company\n  WHERE verified_at IS NOT NULL AND approved_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP AND (withdrawn_at IS NULL OR withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_dealer_information": {
+      "pg_md5": "30927723d34244d66fa9626da568a1d3",
+      "definition": " SELECT title,\n    paragraphs,\n    contact_instructions\n   FROM fbmn_public.dealer_information\n  WHERE verified_at IS NOT NULL AND approved_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP AND (withdrawn_at IS NULL OR withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_media": {
+      "pg_md5": "c47525546cceac350482ffb4824a7404",
+      "definition": " SELECT m.product_id,\n    m.r2_key,\n    m.alt,\n    m.\"position\"\n   FROM fbmn_public.media m\n     JOIN fbmn_public.v_products p ON p.id = m.product_id\n  WHERE m.verified_at IS NOT NULL AND m.approved_at IS NOT NULL AND m.published_at <= CURRENT_TIMESTAMP AND (m.withdrawn_at IS NULL OR m.withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_p5_image_assets": {
+      "pg_md5": "2795756e426435efee1382a51cf647d9",
+      "definition": " SELECT id::text AS asset_id,\n    r2_key\n   FROM fbmn_catalog.media_assets a\n  WHERE mime_type = 'image/webp'::text AND r2_key IS NOT NULL AND NOT (EXISTS ( SELECT 1\n           FROM fbmn_catalog.media_cleanup_jobs j\n          WHERE j.asset_id = a.id)) AND (EXISTS ( SELECT 1\n           FROM fbmn_catalog.sku_media m\n             JOIN fbmn_catalog.publications p ON p.sku_cong_ty = m.sku_cong_ty\n          WHERE m.asset_id = a.id AND p.channel_code = 'public_web'::text AND p.state = 'published'::text AND p.published_at IS NOT NULL));"
+    },
+    "v_p5_visible_media": {
+      "pg_md5": "ca99f43cfa19ad58d5ab6ca7e999719a",
+      "definition": " SELECT m.sku_cong_ty,\n    m.asset_id::text AS asset_id,\n    m.media_role,\n    m.sort_order\n   FROM fbmn_catalog.sku_media m\n     JOIN fbmn_catalog.media_assets a ON a.id = m.asset_id\n     JOIN fbmn_catalog.publications p ON p.sku_cong_ty = m.sku_cong_ty\n  WHERE p.channel_code = 'public_web'::text AND p.state = 'published'::text AND p.published_at IS NOT NULL AND a.mime_type = 'image/webp'::text AND a.r2_key IS NOT NULL AND NOT (EXISTS ( SELECT 1\n           FROM fbmn_catalog.media_cleanup_jobs j\n          WHERE j.asset_id = a.id));"
+    },
+    "v_p5_visible_skus": {
+      "pg_md5": "2bf3789357b800be34f194e9473eb2b9",
+      "definition": " SELECT s.sku_cong_ty,\n    COALESCE(NULLIF(btrim(s.ten_san_pham), ''::text), NULLIF(btrim(s.ten_goc_xnt), ''::text), NULLIF(btrim(s.ten_goc_bang_gia), ''::text), s.sku_cong_ty) AS name,\n    s.paper_size,\n    s.product_spec,\n    s.category_id::text AS category_id,\n    c.category_label,\n    s.family_id::text AS family_id,\n    f.family_label\n   FROM fbmn_catalog.publications p\n     JOIN fbmn_catalog.skus s ON s.sku_cong_ty = p.sku_cong_ty\n     LEFT JOIN fbmn_catalog.categories c ON c.id = s.category_id\n     LEFT JOIN fbmn_catalog.families f ON f.id = s.family_id\n  WHERE p.channel_code = 'public_web'::text AND p.state = 'published'::text AND p.published_at IS NOT NULL;"
+    },
+    "v_products": {
+      "pg_md5": "6eada7bd172d30be5c40530dace66ae0",
+      "definition": " SELECT p.id,\n    p.category_id,\n    p.slug,\n    p.name,\n    p.description,\n    p.public_price_mode\n   FROM fbmn_public.products p\n     JOIN fbmn_public.v_categories c ON c.id = p.category_id\n  WHERE p.verified_at IS NOT NULL AND p.approved_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP AND (p.withdrawn_at IS NULL OR p.withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_promotions": {
+      "pg_md5": "1cffa3179da6b5e8a25ac57988806523",
+      "definition": " SELECT slug,\n    title,\n    summary,\n    detail,\n    ends_at\n   FROM fbmn_public.promotions\n  WHERE verified_at IS NOT NULL AND approved_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP AND starts_at <= CURRENT_TIMESTAMP AND ends_at >= CURRENT_TIMESTAMP AND (withdrawn_at IS NULL OR withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_variants": {
+      "pg_md5": "28fd0a0d417deab987c4dbb2287ec311",
+      "definition": " SELECT v.id,\n    v.product_id,\n    v.sku,\n    v.name,\n    v.paper_size,\n    v.page_count,\n    v.paper_weight_gsm,\n    v.binding,\n    v.cover_finish,\n    v.sale_unit,\n    v.units_per_pack,\n    v.units_per_carton,\n        CASE\n            WHEN p.public_price_mode = 'retail'::text AND v.retail_price_verified_at IS NOT NULL AND v.retail_price_approved_at IS NOT NULL AND v.retail_price_approved_at <= CURRENT_TIMESTAMP AND v.retail_price_valid_from <= CURRENT_DATE AND (v.retail_price_valid_until IS NULL OR v.retail_price_valid_until >= CURRENT_DATE) THEN v.retail_price_vnd\n            ELSE NULL::bigint\n        END AS retail_price_vnd\n   FROM fbmn_public.variants v\n     JOIN fbmn_public.v_products p ON p.id = v.product_id\n  WHERE v.verified_at IS NOT NULL AND v.approved_at IS NOT NULL AND v.published_at <= CURRENT_TIMESTAMP AND (v.withdrawn_at IS NULL OR v.withdrawn_at > CURRENT_TIMESTAMP);"
+    },
+    "v_web_app_download_settings": {
+      "pg_md5": "b29c8e882e877a57dc94134b4bacda58",
+      "definition": " SELECT popup_enabled,\n    button_enabled,\n    first_delay_ms,\n    cooldown_minutes,\n    title,\n    message,\n    ios_url,\n    android_url,\n    revision\n   FROM fbmn_catalog_private.web_app_download_settings\n  WHERE singleton = true;"
+    },
+    "v_web_category_display": {
+      "pg_md5": "578516a26d510a373658109377c9b769",
+      "definition": " SELECT category_id,\n    mode\n   FROM fbmn_catalog_private.web_category_display d\n  WHERE mode = 'sku'::text AND (EXISTS ( SELECT 1\n           FROM fbmn_public.v_p5_visible_skus s\n          WHERE d.category_id = ('p5-'::text || COALESCE(s.category_id, 'uncategorized'::text))));"
+    },
+    "v_web_home_layout": {
+      "pg_md5": "12ed614fd7a25c7885b48eccd63b727d",
+      "definition": " SELECT category_ids,\n    ARRAY( SELECT pin.sku\n           FROM unnest(l.featured_skus) WITH ORDINALITY pin(sku, \"position\")\n             JOIN fbmn_catalog.publications p ON p.sku_cong_ty = pin.sku\n          WHERE p.channel_code = 'public_web'::text AND p.state = 'published'::text AND p.published_at IS NOT NULL\n          ORDER BY pin.\"position\") AS featured_skus,\n    category_limit,\n    product_limit,\n    section_order,\n    revision\n   FROM fbmn_catalog_private.web_home_layout l\n  WHERE singleton = true;"
+    },
+    "v_web_seo_settings": {
+      "pg_md5": "b5798af0042969f09cdfa46492b105eb",
+      "definition": " SELECT kind,\n    slug,\n    mode,\n        CASE\n            WHEN mode = 'custom'::text THEN seo_title\n            ELSE ''::text\n        END AS title,\n        CASE\n            WHEN mode = 'custom'::text THEN meta_description\n            ELSE ''::text\n        END AS description,\n        CASE\n            WHEN mode = 'custom'::text AND kind = 'product'::text THEN og_image_path\n            ELSE NULL::text\n        END AS image\n   FROM fbmn_catalog_private.web_seo_settings\n  WHERE mode = ANY (ARRAY['auto'::text, 'custom'::text, 'noindex'::text]);"
+    }
+  }
+}

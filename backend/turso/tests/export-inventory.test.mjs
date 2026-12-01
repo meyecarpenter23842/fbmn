@@ -20,3 +20,20 @@ test("shared exporter rejects incomplete, renamed and caller-overridden inventor
    }
  }
 });
+
+test("final Neon export checks server transaction clock before accepting freeze and before reading rows",async()=>{
+ const before="2026-12-01T00:00:00.999999Z",frozenAt="2026-12-01T00:00:01.000000Z";
+ const calls=[];
+ const client={query:async sql=>{
+  calls.push(sql);
+  if(sql.startsWith("BEGIN")||sql.startsWith("SET LOCAL")||sql==="ROLLBACK")return {rows:[]};
+  if(sql.includes("source_transaction_started_at"))return {rows:[{source_transaction_started_at:before}]};
+  throw Error("unexpected query after invalid freeze provenance");
+ }};
+ await assert.rejects(exportNeon(client,source,{sourceFreezeAt:frozenAt}),/source_export_started_before_freeze/);
+ assert.equal(calls.at(-1),"ROLLBACK");
+ assert.equal(calls.some(x=>x.includes("SELECT * FROM")),false);
+ const callsBefore=calls.length;
+ await assert.rejects(exportNeon(client,source,{sourceFreezeAt:"2026-02-30T00:00:00.000000Z"}),/reviewed_freeze_timestamp_invalid/);
+ assert.equal(calls.length,callsBefore);
+});

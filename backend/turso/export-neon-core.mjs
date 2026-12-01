@@ -1,4 +1,5 @@
 import { types } from "pg";
+import {canonicalFreezeInstant} from "./freeze-provenance.mjs";
 import { assertTableInventory } from "./production-inventory.mjs";
 import { createSnapshot, encodePgCell, quoteIdentifier, snapshotPgTypes, validateSnapshot } from "./snapshot.mjs";
 
@@ -80,7 +81,11 @@ export async function captureBusinessSequences(client) {
   return sequences;
 }
 
-export async function exportNeon(client,source) {
+export async function exportNeon(client,source,{sourceFreezeAt=null}={}) {
+  // A final migration export is valid only when business writers were frozen
+  // BEFORE the source repeatable-read transaction started. Regular backups do
+  // not claim this and are never eligible for APPLY.
+  const marked=sourceFreezeAt===null?null:canonicalFreezeInstant(sourceFreezeAt);
   if (!source?.project_id || !source?.branch_id || !source?.endpoint_id || !source?.database)
     throw new Error("production_source_not_verified");
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -88,6 +93,13 @@ export async function exportNeon(client,source) {
     await client.query("SET LOCAL DateStyle TO 'ISO, YMD'");
     await client.query("SET LOCAL TIME ZONE 'UTC'");
     await client.query("SET LOCAL row_security TO off");
+    let sourceTransactionStartedAt=null;
+    if(marked!==null){
+      const clock=await client.query(`SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC',
+       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_transaction_started_at`);
+      sourceTransactionStartedAt=canonicalFreezeInstant(clock.rows?.[0]?.source_transaction_started_at);
+      if(sourceTransactionStartedAt<marked)throw Error("source_export_started_before_freeze");
+    }
     const meta = await client.query("SELECT current_database() AS database, current_user AS runtime_role");
     if (meta.rows[0]?.database !== source.database) throw new Error("database_identity_mismatch");
     const tables = (await client.query(TABLES)).rows;
@@ -124,6 +136,9 @@ export async function exportNeon(client,source) {
     const identitySequences=await captureBusinessSequences(client);
     const snapshot = createSnapshot({
       exported_at: new Date().toISOString(), source: "neon-postgresql",
+      ...(marked!==null?{source_freeze_at:marked,
+        source_freeze_attestation:"writes_frozen_before_export",
+        source_transaction_started_at:sourceTransactionStartedAt}:{}),
       database: meta.rows[0].database, role: meta.rows[0].runtime_role,
       project_id: source.project_id, branch_id: source.branch_id, endpoint_id: source.endpoint_id,
       production_branch_name:source.production_branch_name??null,

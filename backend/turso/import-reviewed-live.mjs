@@ -10,6 +10,8 @@ import {decryptSnapshot} from "./snapshot.mjs";
 import {tursoTargetConfig} from "./target-config.mjs";
 import {initializeReviewedSchema,loadReviewedBusiness,prepareReviewedBusiness} from "./reviewed-business-import.mjs";
 import {verifyReviewedDestination} from "./verify-reviewed-destination.mjs";
+import {verifySourcePublicViews} from "./public-view-contract.mjs";
+import {assertFreezePrecedesSnapshot} from "./freeze-provenance.mjs";
 
 export const importApprovalPhrase="APPLY_84_BUSINESS_TABLES_TO_EMPTY_TURSO";
 export function requestedImportAction(env){
@@ -32,6 +34,9 @@ export async function runReviewedImport(env,{loadArchive=readFile,createDb=creat
  const archive=await loadArchive(env.FBMN_EXPORT_PATH,"utf8");
  const snapshot=decryptSnapshot(archive,env.FBMN_EXPORT_PASSPHRASE);
  const plan=prepareReviewedBusiness(snapshot); // Validate all 93 identities, 84 source schemas before writing.
+ verifySourcePublicViews(snapshot); // Exact 23 reviewed PostgreSQL views/definitions.
+ if(action!=="precheck")
+   assertFreezePrecedesSnapshot(snapshot.metadata,env.FBMN_SOURCE_FROZEN_AT);
  if(plan.length!==84)throw Error("reviewed_business_table_count_mismatch");
  const expectedRows=plan.reduce((n,t)=>n+t.values.length,0);
  const db=createDb({...config,intMode:"bigint"});
@@ -39,7 +44,10 @@ export async function runReviewedImport(env,{loadArchive=readFile,createDb=creat
   const nameRows=await query(db,"SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1");
   if(action==="precheck")return {
    status:"source_archive_verified",action,business_tables:84,source_business_rows:expectedRows,
-   auth_tables_to_copy:0,target_empty:nameRows.length===0,production_cutover:false
+   auth_tables_to_copy:0,target_empty:nameRows.length===0,
+   freeze_before_export_attested: snapshot.metadata?.source_freeze_attestation==="writes_frozen_before_export" &&
+     typeof snapshot.metadata?.source_transaction_started_at==="string",
+   production_cutover:false
   };
   if(action==="verify"){
    const report=await verifyReviewedDestination(db,snapshot);

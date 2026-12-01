@@ -4,6 +4,7 @@
 import {prepareReviewedBusiness,REVIEWED_TABLES} from "./reviewed-business-import.mjs";
 import {landingChecksum} from "./import-landing.mjs";
 import {quoteIdentifier} from "./snapshot.mjs";
+import {verifySourcePublicViews,verifyDestinationPublicViews} from "./public-view-contract.mjs";
 
 const FTS="fbmn_catalog_private__chat_turns_fts";
 const FTS_SHADOWS=Object.freeze([FTS,FTS+"_data",FTS+"_idx",FTS+"_docsize",FTS+"_config"]);
@@ -12,6 +13,7 @@ const fail=code=>{throw Error(code);};
 export async function verifyReviewedDestination(db,snapshot){
  if(typeof db?.execute!=="function")fail("reviewed_destination_unavailable");
  const plan=prepareReviewedBusiness(snapshot);
+ verifySourcePublicViews(snapshot);
  if(plan.length!==84||REVIEWED_TABLES.length!==84)fail("reviewed_table_count_mismatch");
  const physical=(await query(db,"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")).map(x=>x.name);
  const expected=new Set([...plan.map(x=>x.name),...FTS_SHADOWS]);
@@ -19,8 +21,7 @@ export async function verifyReviewedDestination(db,snapshot){
  if(expected.size!==userTables.length||userTables.some(x=>!expected.has(x))||
    [...expected].some(x=>!userTables.includes(x)))fail("reviewed_destination_extra_or_missing_tables");
  if(userTables.some(x=>/neon_auth|fbmn_import__/.test(x)))fail("reviewed_destination_contains_auth_or_landing");
- const viewCount=(await query(db,"SELECT count(*) AS n FROM sqlite_master WHERE type='view' AND name LIKE 'fbmn_public__v_%'"))[0]?.n;
- if(BigInt(viewCount??-1)!==23n)fail("reviewed_destination_views_missing");
+ await verifyDestinationPublicViews(db);
  const fkEnabled=(await query(db,"PRAGMA foreign_keys"))[0]?.foreign_keys;
  if(Number(fkEnabled)!==1||(await query(db,"PRAGMA foreign_key_check")).length)
   fail("reviewed_destination_fk_failed");
@@ -37,9 +38,7 @@ export async function verifyReviewedDestination(db,snapshot){
   }
   rowsCount+=results.length;
  }
- const extraViews=(await query(db,"SELECT name FROM sqlite_master WHERE type='view' AND name NOT LIKE 'fbmn_public__v_%'"));
- if(extraViews.length)fail("reviewed_destination_extra_views");
- return Object.freeze({status:"verified_after_commit",business_tables:84,public_views:23,
+  return Object.freeze({status:"verified_after_commit",business_tables:84,public_views:23,
   business_rows:rowsCount,checksum_mismatches:0,sequence_mismatches:0,
   foreign_key_violations:0,auth_tables_copied:0});
 }

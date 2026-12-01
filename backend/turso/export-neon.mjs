@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { encryptSnapshot, validateSnapshot } from "./snapshot.mjs";
 import { exportNeon } from "./export-neon-core.mjs";
+import {canonicalFreezeInstant} from "./freeze-provenance.mjs";
 export { exportNeon } from "./export-neon-core.mjs";
 
 function credentials() {
@@ -24,7 +25,14 @@ function credentials() {
       !url.username || !url.password) throw new Error("invalid_neon_url");
   if (passphrase.length < 16) throw new Error("weak_export_passphrase");
   if (!outputPath.endsWith(".enc.json")) throw new Error("output_must_end_in_enc_json");
-  return { connectionString, passphrase, outputPath, apiKey };
+  const final=process.env.FBMN_FINAL_FROZEN_EXPORT;
+  if(final!==undefined&&final!=="true"&&final!=="false")throw Error("invalid_final_export_flag");
+  if(final==="true"&&process.env.FBMN_SOURCE_WRITES_FROZEN!=="true")
+    throw Error("source_writes_must_be_frozen_before_export");
+  if(final!=="true"&&(process.env.FBMN_SOURCE_FROZEN_AT||process.env.FBMN_SOURCE_WRITES_FROZEN==="true"))
+    throw Error("freeze_requires_final_export");
+  const sourceFreezeAt=final==="true"?canonicalFreezeInstant(process.env.FBMN_SOURCE_FROZEN_AT):null;
+  return { connectionString, passphrase, outputPath, apiKey,sourceFreezeAt };
 }
 
 async function main() {
@@ -37,7 +45,7 @@ async function main() {
   });
   try {
     await client.connect();
-    const snapshot = await exportNeon(client,source);
+    const snapshot = await exportNeon(client,source,{sourceFreezeAt:cfg.sourceFreezeAt});
     const encrypted = encryptSnapshot(snapshot, cfg.passphrase);
     await writeExclusiveArchive(cfg.outputPath,encrypted);
     const summary = validateSnapshot(snapshot);

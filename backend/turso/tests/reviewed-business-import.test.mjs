@@ -4,11 +4,15 @@ import {readFile} from "node:fs/promises";
 import {createClient} from "@libsql/client";
 import {createSnapshot,encryptSnapshot} from "../snapshot.mjs";
 import {verifyReviewedDestination} from "../verify-reviewed-destination.mjs";
+import {verifySourcePublicViews} from "../public-view-contract.mjs";
+import {canonicalFreezeInstant,assertFreezePrecedesSnapshot} from "../freeze-provenance.mjs";
 import {runReviewedImport,requestedImportAction,importApprovalPhrase} from "../import-reviewed-live.mjs";
 import {EXPECTED_TABLES} from "../production-inventory.mjs";
 import {initializeReviewedSchema,loadReviewedBusiness,prepareReviewedBusiness,REVIEWED_TABLES} from "../reviewed-business-import.mjs";
 const inv=JSON.parse(await readFile(new URL("../business-inventory.json",import.meta.url),"utf8"));
 const expectedDefaults=JSON.parse(await readFile(new URL("../business-defaults.json",import.meta.url),"utf8")).expressions;
+const sourceViews=JSON.parse(await readFile(new URL("../public-view-source-baseline.json",import.meta.url),"utf8")).views;
+const FROZEN_AT="2026-12-01T00:00:00.000000Z";
 const data={
  "fbmn_admin.channels":[{code:"public_web",label:"Website"}],
  "fbmn_admin.audit_events":[{id:"9007199254740993",auth_subject:"synthetic",action:"session.read",outcome:"allowed",created_at:"2026-12-01 01:00:00.123456+00"}],
@@ -21,6 +25,8 @@ const data={
 };
 const metadata={
  source:"neon-postgresql",project_id:inv.source.project_id,branch_id:inv.source.branch_id,endpoint_id:"synthetic",database:"neondb",
+ objects:Object.entries(sourceViews).map(([name,row])=>({
+   schema_name:"fbmn_public",kind:"view",name,definition:row.definition})),
  constraints:inv.tables.flatMap(t=>t.constraints.map(c=>({schema_name:t.schema,table_name:t.name,...c}))),
  indexes:inv.tables.flatMap(t=>t.indexes.map(i=>({schema_name:t.schema,table_name:t.name,name:i.name,definition:i.definition}))),
  catalogue_index_keys:{skus:[{sku_cong_ty:"0001",fold_key:"0001"}],categories:[{id:"11111111-1111-4111-8111-111111111111",fold_key:"tập"},{id:"22222222-2222-4222-8222-222222222222",fold_key:"vở"}]},
@@ -110,10 +116,12 @@ test("reviewed importer rejects any unrecognized extra table despite allowing FT
 test("encrypted real-target runner defaults to read-only precheck and requires restored backup + frozen writes",async t=>{
  const db=createClient({url:"file::memory:",intMode:"bigint"});t.after(()=>db.close());
  const passphrase="synthetic-passphrase-24-characters";
- const snapshot=fixture(),archive=encryptSnapshot(snapshot,passphrase);
+ const snapshot=fixture({source_freeze_at:FROZEN_AT,source_freeze_attestation:"writes_frozen_before_export",
+  source_transaction_started_at:"2026-12-01T00:00:00.000001Z",exported_at:"2026-12-01T00:00:01.000Z"});
+ const archive=encryptSnapshot(snapshot,passphrase);
  const env={TURSO_DATABASE_URL:"libsql://fbmn-production-test.turso.io",
   TURSO_AUTH_TOKEN:"synthetic",FBMN_EXPORT_PATH:"synthetic.enc.json",
-  FBMN_EXPORT_PASSPHRASE:passphrase};
+  FBMN_EXPORT_PASSPHRASE:passphrase,FBMN_SOURCE_FROZEN_AT:FROZEN_AT};
  const options=[];
  const client=config=>{
   options.push(config);
@@ -143,4 +151,47 @@ test("encrypted real-target runner defaults to read-only precheck and requires r
   FBMN_EXTERNAL_ENCRYPTED_BACKUP_RESTORED:"true"}),/reviewed_import_requires_empty_target/);
  await db.execute("UPDATE fbmn_catalog__skus SET barcode='unauthorized-drift' WHERE sku_cong_ty='0001'");
  await assert.rejects(verifyReviewedDestination(db,snapshot),/reviewed_destination_checksum_mismatch/);
+});
+
+test("final import rejects stale archives even if flags were set after taking them",async()=>{
+ const frozen={source_freeze_at:FROZEN_AT,source_freeze_attestation:"writes_frozen_before_export",
+  exported_at:"2026-12-01T00:00:01.000Z"};
+ assert.throws(()=>assertFreezePrecedesSnapshot(frozen,FROZEN_AT),/reviewed_freeze_timestamp_invalid/);
+ const early={...frozen,source_transaction_started_at:"2026-11-30T23:59:59.999999Z"};
+ assert.throws(()=>assertFreezePrecedesSnapshot(early,FROZEN_AT),/reviewed_snapshot_predates_source_freeze/);
+ const mismatched={...frozen,source_transaction_started_at:"2026-12-01T00:00:00.000001Z"};
+ assert.throws(()=>assertFreezePrecedesSnapshot(mismatched,"2026-11-30T22:00:00.000000Z"),/reviewed_snapshot_not_frozen_at_export/);
+ assert.equal(assertFreezePrecedesSnapshot(mismatched,FROZEN_AT).source_frozen_at,FROZEN_AT);
+ assert.equal(canonicalFreezeInstant("2026-12-01T00:00:00.123Z"),"2026-12-01T00:00:00.123000Z");
+ for(const invalid of ["2026-02-30T00:00:00.000Z","2026-12-01T28:00:00.000Z",
+   "2026-12-01 00:00:00Z","2026-12-01T00:00:00Z"]){
+  assert.throws(()=>canonicalFreezeInstant(invalid),/reviewed_freeze_timestamp_invalid/);
+ }
+});
+test("the frozen-import action rejects a real-looking but stale encrypted archive before connecting",async()=>{
+ const pass="synthetic-passphrase-24-characters",old=fixture({exported_at:"2026-12-01T00:00:01.000Z"});
+ const env={FBMN_REVIEWED_IMPORT_ACTION:"apply",FBMN_REVIEWED_IMPORT_APPROVAL:importApprovalPhrase,
+  FBMN_SOURCE_WRITES_FROZEN:"true",FBMN_EXTERNAL_ENCRYPTED_BACKUP_RESTORED:"true",
+  FBMN_SOURCE_FROZEN_AT:FROZEN_AT,FBMN_EXPORT_PATH:"synthetic.enc.json",
+  FBMN_EXPORT_PASSPHRASE:pass,TURSO_DATABASE_URL:"libsql://fbmn-production-test.turso.io",TURSO_AUTH_TOKEN:"synthetic"};
+ let touched=false;
+ await assert.rejects(runReviewedImport(env,{loadArchive:async()=>encryptSnapshot(old,pass),
+  createDb:()=>{touched=true;throw Error("must not connect");}}),/reviewed_snapshot_not_frozen_at_export/);
+ assert.equal(touched,false);
+});
+test("23 source definitions and target SQLite view SQL are exact, not only their counts",async t=>{
+ const snapshot=fixture();
+ assert.deepEqual(verifySourcePublicViews(snapshot),{views:23});
+ const drift=fixture();drift.metadata.objects[0].definition+=" WHERE TRUE";
+ assert.throws(()=>verifySourcePublicViews(drift),/reviewed_source_views_mismatch/);
+ const missing=fixture();missing.metadata.objects.pop();
+ assert.throws(()=>verifySourcePublicViews(missing),/reviewed_source_views_mismatch/);
+ const db=await dbFixture(t);
+ await loadReviewedBusiness(db,snapshot);
+ assert.equal((await verifyReviewedDestination(db,snapshot)).public_views,23);
+ const original=(await db.execute("SELECT sql FROM sqlite_master WHERE name='fbmn_public__v_company'")).rows[0].sql;
+ await db.execute("DROP VIEW fbmn_public__v_company");
+ await db.execute("CREATE VIEW fbmn_public__v_company AS SELECT legal_name,address,phone,email,hours FROM fbmn_public__company");
+ await assert.rejects(verifyReviewedDestination(db,snapshot),/reviewed_destination_view_definition_mismatch/);
+ assert.match(original,/approved_at IS NOT NULL/);
 });
