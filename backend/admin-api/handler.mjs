@@ -46,7 +46,7 @@ function reply(status, body, corsOrigin) {
   if (corsOrigin) headers.set("Access-Control-Allow-Origin", corsOrigin);
   return new Response(JSON.stringify(body), { status, headers });
 }
-export function createAdminApi({ verifyToken, loadActor, listChannels, recordAudit, catalogueDb, appDownloadRepository, catalogueR2, catalogueBookR2, googleSecret, credentialStore, cmsPublicSurfaceReady = false, allowedOrigins = [] }) {
+export function createAdminApi({ verifyToken, loadActor, listChannels, recordAudit, catalogueDb, appDownloadRepository, seoRepository, catalogueR2, catalogueBookR2, googleSecret, credentialStore, cmsPublicSurfaceReady = false, allowedOrigins = [] }) {
   if (![verifyToken,loadActor,listChannels,recordAudit].every(f => typeof f === "function")) {
     throw new Error("ADM-01 dependencies required");
   }
@@ -129,7 +129,7 @@ export function createAdminApi({ verifyToken, loadActor, listChannels, recordAud
       if (action === "website.layout") {
         const params={request,actor:{...actor,subject},db:catalogueDb};
         if(url.pathname === "/v1/admin/website/chat-history")return handleChatHistory(params);
-        if(url.pathname === "/v1/admin/website/seo")return handleSeoSettings(params);
+        if(url.pathname === "/v1/admin/website/seo")return handleSeoSettings({...params,repository:seoRepository});
         if(url.pathname === "/v1/admin/website/app-download"){
           if(appDownloadRepository!==undefined)params.repository=appDownloadRepository;
           return handleAppDownloadSettings(params);

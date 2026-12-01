@@ -31,7 +31,7 @@ async function body(request){
  const raw=await request.text();if(raw.length>4000)return null;
  try{return JSON.parse(raw);}catch{return null;}
 }
-export async function handleSeoSettings({request,actor,db}){
+export async function handleSeoSettings({request,actor,db,repository}){
  if(actor?.role!=="owner"&&!actor?.permissions?.includes(request.method==="GET"?"admin.website.read":"admin.website.write"))return fail(403,"owner_required");
  const url=new URL(request.url);
  if(url.pathname!=="/v1/admin/website/seo")return fail(400,"invalid_route");
@@ -41,9 +41,10 @@ export async function handleSeoSettings({request,actor,db}){
    (pageRaw!==null&&(!/^[1-9]\d{0,1}$/.test(pageRaw)||Number(pageRaw)>50))))
   return fail(400,"invalid_page");
  const page=pageRaw===null?1:Number(pageRaw);
- if(typeof db!=="function")return fail(503,"seo_unavailable");
+ if(repository===undefined&&typeof db!=="function")return fail(503,"seo_unavailable");
  if(request.method==="GET"){
   try{
+   if(repository!==undefined)return ok(await (await repository()).list(page));
    const result=await db(c=>c.query("SELECT kind,slug,mode,seo_title AS title,meta_description AS description,"+
     "og_image_path AS \"ogImagePath\",revision,updated_at FROM "+TABLE+
      " ORDER BY kind,slug LIMIT 201 OFFSET $1",[200*(page-1)]));
@@ -54,7 +55,7 @@ export async function handleSeoSettings({request,actor,db}){
  const input=parseSeoSetting(await body(request));
  if(!input)return fail(400,"invalid_seo_setting");
  try{
-  const record=await db(async c=>{
+  const record=repository!==undefined?await (await repository()).save(input,actor.subject):await db(async c=>{
    await c.query("BEGIN");
    try{
     const previous=await c.query("SELECT * FROM "+TABLE+" WHERE kind=$1 AND slug=$2 FOR UPDATE",[input.kind,input.slug]);

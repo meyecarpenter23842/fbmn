@@ -6,6 +6,7 @@ import {deliverScheduledPush} from "./ceo-push-cron.mjs";
 import {saveChatTurn} from "./chat-history-service.mjs";
 import {runChat} from "./chatbot-runtime.mjs";
 import {tursoAppDownload} from "./turso-app-download.mjs";
+import {tursoSeo} from "./turso-seo.mjs";
 const adminWorker=createAdminStagingWorker({});
 
 export default {
@@ -36,4 +37,9 @@ export class AppDownloadGateway extends WorkerEntrypoint {
   const repository=await tursoAppDownload(this.env);
   return repository.get();
  }
+}
+
+// Fixed projection only: no arbitrary SQL, writes, credentials or audit history.
+export class WebSeoGateway extends WorkerEntrypoint {
+ async getSeoProjection(){return (await tursoSeo(this.env)).publicProjection();}
 }

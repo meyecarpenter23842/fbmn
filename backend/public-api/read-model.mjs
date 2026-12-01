@@ -391,14 +391,15 @@ export function createReadModel(query,{enableP5=false}={}) {
       return result.length===1?{key:String(result[0].r2_key),
        bytes:Number(result[0].byte_size),mime:String(result[0].mime_type)}:null;
     },
-    async getPublicSeoSettings({contentSource="legacy"}={}){
+    async getPublicSeoSettings({contentSource="legacy",loadSeoRows}={}){
       if(!["legacy","cms"].includes(contentSource))throw Error("Invalid SEO content source");
       // Never return private table rows directly. Compare every requested slug
       // against the current published read model, including legacy product URLs.
       const [rows,catalog,content]=await Promise.all([
-        execute("seoSettings",10000),this.getPublicCatalog(),
+        (loadSeoRows===undefined?execute("seoSettings",10000):Promise.resolve().then(loadSeoRows)),this.getPublicCatalog(),
         contentSource==="cms"?this.getPublicCms():this.getPublicContent()
       ]);
+      if(!Array.isArray(rows)||rows.length>10000)throw Error("Invalid SEO projection");
       const products=new Map(),activeCategoryIds=new Set();
       for(const product of catalog.products){
         products.set(product.slug,product);

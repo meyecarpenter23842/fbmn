@@ -215,7 +215,14 @@ export function createStagingWorker({createDbClient}) {
           getPublicSeoSettings:({contentSource})=>{
             if(contentSource==="cms"&&env.PUBLIC_CMS_ENABLED!=="true")
               throw Error("CMS source unavailable for SEO");
-            return readModel(env,m=>m.getPublicSeoSettings({contentSource}));
+            const mode=env.FBMN_WEB_SEO_DB??"neon";
+            if(mode==="neon")return readModel(env,m=>m.getPublicSeoSettings({contentSource}));
+            if(mode!=="turso"||typeof env.WEB_SEO_GATEWAY?.getSeoProjection!=="function")
+              throw Error("SEO source unavailable");
+            // The public Worker never connects to the private Turso database.
+            // Existing published-content and approved-media checks still run.
+            return readModel(env,m=>m.getPublicSeoSettings({contentSource,
+              loadSeoRows:()=>env.WEB_SEO_GATEWAY.getSeoProjection()}));
           },
           categoryDisplayEnabled:env.PUBLIC_P5_ENABLED==="true",
           seoEnabled:env.PUBLIC_SEO02_ENABLED==="true",
