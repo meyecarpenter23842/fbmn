@@ -1,0 +1,19 @@
+[Unit]
+Description=Futurebook rehearsal PostgreSQL encrypted backup to R2
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+UMask=0077
+StateDirectory=fbmn-db-backup
+StateDirectoryMode=0700
+ExecStart=/usr/local/libexec/fbmn-backup-rehearsal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/fbmn-backup
+TimeoutStartSec=10min

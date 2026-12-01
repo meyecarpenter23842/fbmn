@@ -1,0 +1,13 @@
+# PostgreSQL VPS backup — rehearsal (draft)
+
+No installation or production operation authorized by these files. Run only after review and approval of the rehearsal test.
+
+- Bucket: existing private `fbmn-db-backup`; object prefix `rehearsal/` (never production).
+- Install PostgreSQL 18 client, age and rclone via reviewed distro packages. Use a dedicated R2 API credential scoped to this bucket, S3 object read/write; do not reuse a Cloudflare management token.
+- Configure /etc/fbmn-backup/rclone.conf with remote fbmn-r2, S3 provider Cloudflare, account endpoint and restricted credentials. File owner postgres, mode 0600, directory inaccessible to other users. Never paste secret into issue/chat or commit. Verify CA trust and endpoint. Do not enable debug logging.
+- Generate an age keypair outside the VPS. Keep the identity/private key in the Owner's secure backup storage, not the VPS or GitHub. Copy only the public recipient to /etc/fbmn-backup/recipients.txt.
+- Install reviewed backup-rehearsal.sh as root-owned executable /usr/local/libexec/fbmn-backup-rehearsal, service/timer under /etc/systemd/system. The service runs as postgres using the local Unix socket, and writes only temporary encrypted objects into StateDirectory. Run systemd-analyze verify, then one manual service invocation before enabling a timer.
+- Backup success requires upload and full ciphertext read-back SHA256 equality. No automatic deletion or retention changes. A failed upload is not counted as a completed backup. Monitor service status and alert failures; no raw records printed.
+- Restore proof is separate: download both ciphertext and manifest to an isolated recovery host, verify SHA256, decrypt to pg_restore --list (do not output contents to issue), then restore inside a newly designated empty recovery DB using the approved role/ACL plan. Compare all 84 business tables, views, sequences, validated FKs and application smoke tests. Never restore over live DB. Wipe any temporary recovery plaintext using an approved cleanup procedure. Record actual restore time, manifest SHA and test outcome.
+- Dumps intentionally exclude Neon Auth and the FDW mapping password, R2 credentials and encryption identity. Keep the independently reviewed Auth bridge DDL and role/bootstrap scripts plus protected credential recovery procedure. Recovery must prove the restored business database can still resolve live Neon Auth safely.
+- Production needs a separately reviewed fixed database name/prefix, retention and recovery plan, proof of write freeze/final snapshot and Owner approval. Do not rename this rehearsal script or enable it on live data.

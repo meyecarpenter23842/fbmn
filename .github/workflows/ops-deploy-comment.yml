@@ -8,10 +8,7 @@ permissions:
   issues: read
   pull-requests: read
   checks: read
-# Same concurrency groups as the established PR-comment releases.
-concurrency:
-  group: ${{ github.event.comment.body == '/deploy website production' && 'fbmn-web-comment-deploy' || github.event.comment.body == '/deploy admin production' && 'fbmn-admin-production-comment-release' || github.event.comment.body == '/deploy admin worker staging' && 'fbmn-admin-worker-staging-owner-release' || 'fbmn-public-worker-staging-owner-release' }}
-  cancel-in-progress: false
+# Serialize actual authorized release jobs with the established PR-comment releases.
 jobs:
   authorize:
     if: >-
@@ -44,6 +41,9 @@ jobs:
 
   website:
     if: needs.authorize.outputs.target == 'website-stage'
+    concurrency:
+      group: fbmn-web-comment-deploy
+      cancel-in-progress: false
     name: Deploy approved commit
     needs: authorize
     runs-on: ubuntu-latest
@@ -135,6 +135,9 @@ jobs:
 
   admin:
     if: needs.authorize.outputs.target == 'admin-production'
+    concurrency:
+      group: fbmn-admin-production-comment-release
+      cancel-in-progress: false
     name: Build, stage and promote only fbmn-admin
     needs: authorize
     runs-on: ubuntu-latest
@@ -270,6 +273,9 @@ jobs:
 
   admin-worker:
     if: needs.authorize.outputs.target == 'admin-worker-live'
+    concurrency:
+      group: fbmn-admin-worker-staging-owner-release
+      cancel-in-progress: false
     name: Deploy only restricted Admin Worker STAGING
     needs: authorize
     runs-on: ubuntu-latest
@@ -341,6 +347,9 @@ jobs:
 
   public-worker:
     if: needs.authorize.outputs.target == 'public-worker-live'
+    concurrency:
+      group: fbmn-public-worker-staging-owner-release
+      cancel-in-progress: false
     name: Deploy existing Public Worker STAGING without replacing bindings
     needs: authorize
     runs-on: ubuntu-latest
