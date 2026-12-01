@@ -122,3 +122,9 @@ The reviewed `staging-access-repository.mjs` ports the two PostgreSQL staging cu
 ## DB02 — PostgreSQL public view shape contract
 
 `public-view-inventory.json` pins 23 current Neon production `fbmn_public.v_*` view names, result columns, source PG types and order (metadata only). Offline regression compiles every ported SQLite view, including dependent P5/CMS views, and checks column order. Result-type adaptations (PG arrays → JSON text, timestamps, numeric values, booleans) remain unproven for live Public API consumers and must be reviewed before cutover.
+
+## DB05: allowlisted Website Turso read surface (code only)
+
+`public-read-repository.mjs` implements the 24 fixed SQL reads behind the reviewed 23 SQLite public views. It accepts named query keys and validated typed arguments, not caller-provided SQL. PostgreSQL JSON/array/boolean projections are normalized for the existing public DTO contract; P5 product specs pass only the eight publicly needed keys. No customer, Auth, private NET-pricing or audit table is queried.
+
+The Admin Worker exports a `PublicReadGateway` Cloudflare named service RPC. Only that Worker holds the Turso connection secret; the public Worker has no libSQL credentials and translates its fixed known `PUBLIC_READ_QUERIES` into named RPC keys. Both sides default to Neon. Activation requires the Owner-reviewed `PUBLIC_READ_GATEWAY` service binding targeting Admin's `PublicReadGateway`, matching `FBMN_PUBLIC_READ_DB=turso` flags, full snapshot/import checksum and HTTP/DTO parity for all 24 reads (including CMS slide sorting, P5 keyset media and R2), and an approved deployment. No such binding or flag was changed by this PR. The existing Neon Hyperdrive remains required for unported public intake/chat and Admin services; this is not a production cutover.

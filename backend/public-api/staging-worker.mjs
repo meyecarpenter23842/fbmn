@@ -1,5 +1,6 @@
 import { createPublicApi } from "./handler.mjs";
 import { createReadModel, PUBLIC_READ_QUERIES } from "./read-model.mjs";
+import {createTursoReadModel} from "./turso-read-model.mjs";
 import { handlePublicCatalogueRequest } from "./catalogue-books-public.mjs";
 import {handleChat} from "./chat-service.mjs";
 import {handleContactRequest} from "./contact-service.mjs";
@@ -23,6 +24,10 @@ const error = (status,code) => new Response(JSON.stringify({error:{code,message:
 export function createStagingWorker({createDbClient}) {
   if (typeof createDbClient !== "function") throw new Error("Missing DB driver");
   async function readModel(env,read) {
+    const mode=env.FBMN_PUBLIC_READ_DB??"neon";
+    if(mode==="turso")
+      return read(createTursoReadModel(env.PUBLIC_READ_GATEWAY,{enableP5:env.PUBLIC_P5_ENABLED==="true"}));
+    if(mode!=="neon")throw Error("public_read_unavailable");
     const client = createDbClient({connectionString:env.HYPERDRIVE.connectionString,
       connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
     try {

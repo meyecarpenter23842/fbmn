@@ -7,6 +7,7 @@ import {saveChatTurn} from "./chat-history-service.mjs";
 import {runChat} from "./chatbot-runtime.mjs";
 import {tursoAppDownload} from "./turso-app-download.mjs";
 import {tursoSeo} from "./turso-seo.mjs";
+import {tursoPublicRead} from "./turso-public-read.mjs";
 const adminWorker=createAdminStagingWorker({});
 
 export default {
@@ -42,4 +43,10 @@ export class AppDownloadGateway extends WorkerEntrypoint {
 // Fixed projection only: no arbitrary SQL, writes, credentials or audit history.
 export class WebSeoGateway extends WorkerEntrypoint {
  async getSeoProjection(){return (await tursoSeo(this.env)).publicProjection();}
+}
+
+// Fixed public views only, reachable through an internal service binding.
+// No HTTP SQL endpoint or arbitrary table access.
+export class PublicReadGateway extends WorkerEntrypoint {
+ async queryRows(name,args=[]){return (await tursoPublicRead(this.env)).query(name,args);}
 }
