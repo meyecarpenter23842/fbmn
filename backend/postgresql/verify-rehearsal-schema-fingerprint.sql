@@ -20,11 +20,27 @@ BEGIN
     current_setting('server_version_num')::int<>180007 THEN
    RAISE EXCEPTION 'Wrong rehearsal database, postgres role, or PostgreSQL version';
  END IF;
+ -- Source has 1,004 enforced constraints. An unenforced constraint is never equivalent.
+ IF EXISTS (SELECT 1 FROM pg_constraint k JOIN pg_namespace n ON n.oid=k.connamespace
+   WHERE n.nspname IN ('fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook') AND NOT k.conenforced) THEN
+   RAISE EXCEPTION 'Unexpected unenforced business constraint';
+ END IF;
  FOR v_schema_drift IN
 
 WITH ns AS (
  SELECT oid,nspname,nspowner FROM pg_namespace
  WHERE nspname IN ('fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook')
+),
+-- Only these six exact nested-versus-flat AND CHECK forms were observed
+-- and matched by source and VPS hashes. No general expression rewriting.
+reviewed_restored_checks(schema_name,table_name,constraint_name,source_ddl,restored_ddl) AS (
+ VALUES
+ ('fbmn_catalog','skus','skus_sku_cong_ty_check','CHECK ((((length(sku_cong_ty) >= 1) AND (length(sku_cong_ty) <= 80)) AND (sku_cong_ty = TRIM(BOTH FROM sku_cong_ty)) AND (sku_cong_ty !~ ''[[:cntrl:]]''::text)))','CHECK (((length(sku_cong_ty) >= 1) AND (length(sku_cong_ty) <= 80) AND (sku_cong_ty = TRIM(BOTH FROM sku_cong_ty)) AND (sku_cong_ty !~ ''[[:cntrl:]]''::text)))'),
+ ('fbmn_catalog_private','ceo_gsc_oauth_grants','ceo_gsc_oauth_grants_ciphertext_check','CHECK ((((length(ciphertext) >= 40) AND (length(ciphertext) <= 15000)) AND ("left"(ciphertext, 3) = ''v1.''::text)))','CHECK (((length(ciphertext) >= 40) AND (length(ciphertext) <= 15000) AND ("left"(ciphertext, 3) = ''v1.''::text)))'),
+ ('fbmn_catalog_private','contact_requests','contact_requests_interests_check','CHECK ((((cardinality(interests) >= 1) AND (cardinality(interests) <= 8)) AND (interests <@ ARRAY[''Tập vở học sinh''::text, ''Tập sinh viên''::text, ''Sổ tay / Notebook''::text, ''Giấy in / giấy văn phòng''::text, ''Giấy và tập vở khác''::text, ''Văn phòng phẩm''::text, ''Gia công theo yêu cầu''::text, ''Khác''::text]) AND (array_position(interests, NULL::text) IS NULL)))','CHECK (((cardinality(interests) >= 1) AND (cardinality(interests) <= 8) AND (interests <@ ARRAY[''Tập vở học sinh''::text, ''Tập sinh viên''::text, ''Sổ tay / Notebook''::text, ''Giấy in / giấy văn phòng''::text, ''Giấy và tập vở khác''::text, ''Văn phòng phẩm''::text, ''Gia công theo yêu cầu''::text, ''Khác''::text]) AND (array_position(interests, NULL::text) IS NULL)))'),
+ ('fbmn_catalog_private','web_seo_settings','web_seo_settings_slug_check','CHECK ((((length(slug) >= 1) AND (length(slug) <= 100)) AND (slug ~ ''^[a-z0-9][a-z0-9-]*$''::text)))','CHECK (((length(slug) >= 1) AND (length(slug) <= 100) AND (slug ~ ''^[a-z0-9][a-z0-9-]*$''::text)))'),
+ ('fbmn_catalog_private','website_catalogue_books','website_catalogue_books_title_check','CHECK ((((length(title) >= 1) AND (length(title) <= 120)) AND (title = btrim(title))))','CHECK (((length(title) >= 1) AND (length(title) <= 120) AND (title = btrim(title))))'),
+ ('fbmn_catalog_private','website_catalogue_viewer_settings','website_catalogue_viewer_settings_flip_duration_ms_check','CHECK ((((flip_duration_ms >= 750) AND (flip_duration_ms <= 1500)) AND ((flip_duration_ms % 50) = 0)))','CHECK (((flip_duration_ms >= 750) AND (flip_duration_ms <= 1500) AND ((flip_duration_ms % 50) = 0)))')
 ), objects AS (
  SELECT n.nspname::text AS schema_name,'relation'::text AS kind,c.relname::text AS obj,
  jsonb_build_object('kind',c.relkind,'owner',pg_get_userbyid(c.relowner),'persistence',c.relpersistence,'rls',c.relrowsecurity,'force_rls',c.relforcerowsecurity,'partition',c.relispartition,'reloptions',c.reloptions,'view',CASE WHEN c.relkind IN ('v','m') THEN pg_get_viewdef(c.oid,false) END,'partition_key',CASE WHEN c.relkind='p' THEN pg_get_partkeydef(c.oid) END,'partition_bound',CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound,c.oid) END)::text AS def
@@ -45,8 +61,9 @@ WITH ns AS (
  WHERE c.relkind IN ('i','I')
  UNION ALL
  SELECT n.nspname,'constraint',coalesce(rel.relname,typ.typname,'schema')||'.'||k.conname||'.'||k.contype::text,
- jsonb_build_object('ddl',pg_get_constraintdef(k.oid,false),'type',k.contype,'validated',k.convalidated,'deferrable',k.condeferrable,'deferred',k.condeferred,'noinherit',k.connoinherit)::text
+ jsonb_build_object('ddl',CASE WHEN k.contype='c' AND k.conenforced AND pg_get_constraintdef(k.oid,false) COLLATE "C"=rc.restored_ddl COLLATE "C" THEN rc.source_ddl ELSE pg_get_constraintdef(k.oid,false) END,'type',k.contype,'validated',k.convalidated,'deferrable',k.condeferrable,'deferred',k.condeferred,'noinherit',k.connoinherit)::text
  FROM pg_constraint k JOIN ns n ON n.oid=k.connamespace LEFT JOIN pg_class rel ON rel.oid=k.conrelid LEFT JOIN pg_type typ ON typ.oid=k.contypid
+ LEFT JOIN reviewed_restored_checks rc ON rc.schema_name=n.nspname AND rc.table_name=rel.relname AND rc.constraint_name=k.conname
  UNION ALL
  SELECT n.nspname,'function',p.proname||'('||pg_get_function_identity_arguments(p.oid)||')',
  jsonb_build_object('ddl',pg_get_functiondef(p.oid),'owner',pg_get_userbyid(p.proowner),'kind',p.prokind,'security_definer',p.prosecdef,'volatility',p.provolatile,'parallel',p.proparallel)::text

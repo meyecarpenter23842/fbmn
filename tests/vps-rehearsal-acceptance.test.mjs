@@ -40,6 +40,13 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/pg_get_viewdef/);
  assert.match(s,/pg_get_indexdef/);
  assert.match(s,/pg_get_constraintdef/);
+ assert.match(s,/AND NOT k\.conenforced/);
+ assert.match(s,/Unexpected unenforced business constraint/);
+ assert.match(s,/LEFT JOIN reviewed_restored_checks rc ON rc\.schema_name=n\.nspname AND rc\.table_name=rel\.relname AND rc\.constraint_name=k\.conname/);
+ assert.match(s,/k\.contype='c' AND k\.conenforced AND pg_get_constraintdef\(k\.oid,false\) COLLATE "C"=rc\.restored_ddl COLLATE "C" THEN rc\.source_ddl ELSE pg_get_constraintdef\(k\.oid,false\) END/);
+ const alternatives=s.slice(s.indexOf('reviewed_restored_checks(schema_name,table_name,constraint_name,source_ddl,restored_ddl) AS ('),s.indexOf('), objects AS ('));
+ assert.equal(alternatives.split('\n').filter(line=>/^ \('fbmn_catalog(?:_private)?',/.test(line)).length,6);
+ assert.doesNotMatch(alternatives,/regexp_replace/);
  assert.match(s,/pg_get_functiondef/);
  // Function DDL omits the execution owner. Capture the stable role name,
  // not the OID, for every routine (including SECURITY DEFINER).

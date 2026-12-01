@@ -73,6 +73,38 @@ jobs:
           test "$(grep -Ec '^691\|' "$output")" -eq 50
           test "$(grep -Fc '|missing|' "$output")" -eq 50
           echo 'PostgreSQL constraint diagnostics runtime test PASS'
+          # Actual restored CHECK fixture; runs only in the disposable CI database.
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
+          CREATE SCHEMA fbmn_catalog;
+          CREATE TABLE fbmn_catalog.skus (
+            sku_cong_ty text,
+            CONSTRAINT skus_sku_cong_ty_check CHECK (
+              length(sku_cong_ty) >= 1 AND length(sku_cong_ty) <= 80
+              AND sku_cong_ty = TRIM(BOTH FROM sku_cong_ty)
+              AND sku_cong_ty !~ '[[:cntrl:]]'
+            )
+          );
+          SQL
+          if docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/verify-rehearsal-schema-fingerprint.sql > "$output" 2>&1; then
+            echo 'ERROR: incomplete fixture unexpectedly accepted'; exit 1
+          fi
+          grep -Fq 'Schema drift fbmn_catalog.constraint: expected count=94 md5=46c89b916e9b0cefa005619b8c3dbe69, actual count=1 md5=d897fe7e2debc955391cb9129dd1c532' "$output"
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
+          ALTER TABLE fbmn_catalog.skus DROP CONSTRAINT skus_sku_cong_ty_check;
+          ALTER TABLE fbmn_catalog.skus ADD CONSTRAINT skus_sku_cong_ty_check CHECK (
+            length(sku_cong_ty) >= 1 AND length(sku_cong_ty) <= 79
+            AND sku_cong_ty = TRIM(BOTH FROM sku_cong_ty)
+            AND sku_cong_ty !~ '[[:cntrl:]]'
+          );
+          SQL
+          if docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/verify-rehearsal-schema-fingerprint.sql > "$output" 2>&1; then
+            echo 'ERROR: changed CHECK unexpectedly accepted'; exit 1
+          fi
+          grep -Fq 'Schema drift fbmn_catalog.constraint: expected count=94' "$output"
+          if grep -Fq 'actual count=1 md5=d897fe7e2debc955391cb9129dd1c532' "$output"; then
+            echo 'ERROR: altered limit normalized as equivalent'; exit 1
+          fi
+          echo 'Reviewed CHECK restore form and changed bound runtime tests PASS'
       - name: Build Next.js
         run: npm run build
         env:

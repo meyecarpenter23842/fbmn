@@ -2,6 +2,7 @@
 -- Source: Neon production neondb PostgreSQL 18.7; captured 2026-12-01.
 -- Only 691 named schema-object hashes (not business rows or credentials).
 -- This is NOT a replacement for the full 39-category fingerprint.
+-- Raw diagnostics intentionally report the six equivalent restored AND forms.
 -- Returns mismatching names, source/target hashes and actual catalog definition.
 BEGIN READ ONLY;
 SET LOCAL statement_timeout='30s';
