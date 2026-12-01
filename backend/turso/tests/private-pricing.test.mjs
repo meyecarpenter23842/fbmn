@@ -19,8 +19,14 @@ test("private pricing has seven strict source-matched schemas, NET and dealer un
  await assert.rejects(db.execute(insert)); // unique net price per SKU/date
  await assert.rejects(db.execute({sql:insert.sql,args:["0001","dealer_contract",1000n,0,"Nguồn","2026-12-01",actor]})); // customer required
  await assert.rejects(db.execute({sql:insert.sql,args:["0001","net_internal",-1n,0,"Nguồn","2026-12-02",actor]}));
+ // PostgreSQL rejects impossible calendar dates in NET price windows.
+ for(const bad of ["2026-99-99","2023-02-29","2026-02-30","0000-01-01"])
+  await assert.rejects(db.execute({...insert,args:["0001","net_internal",2000n,0,"Nguồn",bad,actor]}));
+ await db.execute({...insert,args:["0001","net_internal",2000n,0,"Nguồn","2024-02-29",actor]});
  const invalid={sql:"INSERT INTO fbmn_catalog_private__managed_price_lists(list_code,list_name,audience,channel_codes,valid_from,created_by,updated_by) VALUES(?,?,?,?,?,?,?)",args:["NET01","Giá NET","dealer",'["public_web"]',"2026-12-01",actor,actor]};
  await assert.rejects(db.execute(invalid)); // dealer must only serve dealer_app
+ for(const bad of ["2026-99-99","2023-02-29","0000-01-01"])
+  await assert.rejects(db.execute({...invalid,args:["NET99","Giá NET","internal","[]",bad,actor,actor]}));
  await db.execute({...invalid,args:["NET01","Giá NET","internal","[]","2026-12-01",actor,actor]});
  const list=(await db.execute("SELECT id FROM fbmn_catalog_private__managed_price_lists")).rows[0].id;
  await db.execute({sql:"INSERT INTO fbmn_catalog_private__managed_price_list_prices(list_id,sku_cong_ty,amount_vnd,vat_included,source_document,valid_from,updated_by) VALUES(?,?,?,?,?,?,?)",args:[list,"0001",1000000000000n,0,"Nguồn","2026-12-01",actor]});

@@ -43,7 +43,7 @@ export function createSeoRepository(env,createClient){
      const previous=await tx.execute({sql:"SELECT "+COLS+" FROM "+TABLE+" WHERE kind=? AND slug=?",args:[v.kind,v.slug]});
      const old=previous.rows.length?record(previous.rows[0]):null;
      if((old?.revision??0)!==v.revision)throw Error("revision_conflict");
-     const result=old?await tx.execute({sql:"UPDATE "+TABLE+" SET mode=?,seo_title=?,meta_description=?,og_image_path=?,revision=revision+1,updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE kind=? AND slug=? AND revision=? RETURNING "+COLS,args:[v.mode,v.title,v.description,v.image,subject,v.kind,v.slug,v.revision]}):
+     const result=old?await tx.execute({sql:"UPDATE "+TABLE+" SET mode=?,seo_title=?,meta_description=?,og_image_path=?,revision=revision+1,updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z' WHERE kind=? AND slug=? AND revision=? RETURNING "+COLS,args:[v.mode,v.title,v.description,v.image,subject,v.kind,v.slug,v.revision]}):
       await tx.execute({sql:"INSERT INTO "+TABLE+"(kind,slug,mode,seo_title,meta_description,og_image_path,updated_by) VALUES(?,?,?,?,?,?,?) RETURNING "+COLS,args:[v.kind,v.slug,v.mode,v.title,v.description,v.image,subject]});
      if(result.rows.length!==1)throw Error("revision_conflict");
      const next=record(result.rows[0]);

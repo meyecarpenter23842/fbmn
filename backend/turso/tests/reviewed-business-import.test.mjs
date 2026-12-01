@@ -51,7 +51,7 @@ test("reviewed final tables rehearse with FK, exact SKU/JSON, source case keys a
  assert.equal(summary.tables,84);assert.equal(summary.remaining_business_tables,0);assert.equal(summary.auth_tables_copied,0);
  const sku=(await db.execute("SELECT sku_cong_ty,barcode,product_spec,sku_fold_key FROM fbmn_catalog__skus")).rows[0];
  assert.equal(sku.sku_cong_ty,"0001");assert.equal(sku.barcode,"00123");assert.equal(sku.product_spec,'{"exact":9007199254740993}');assert.equal(sku.sku_fold_key,"0001");
- assert.equal((await db.execute("SELECT created_at FROM fbmn_admin__audit_events")).rows[0].created_at,"2026-12-01 01:00:00.123456+00");
+ assert.equal((await db.execute("SELECT created_at FROM fbmn_admin__audit_events")).rows[0].created_at,"2026-12-01T01:00:00.123456Z");
  const result=await db.execute("INSERT INTO fbmn_admin__audit_events(auth_subject,action,outcome) VALUES('synthetic','session.read','allowed') RETURNING id");
  assert.equal(result.rows[0].id,9007199254741000n);
  assert.equal((await db.execute("SELECT name FROM sqlite_master WHERE name LIKE '%neon_auth%'")).rows.length,0);

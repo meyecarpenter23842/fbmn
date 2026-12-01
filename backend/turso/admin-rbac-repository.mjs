@@ -96,7 +96,7 @@ export function createAdminRbacRepository(env,createClient,identityDirectory){
        let rev=1,action="create";
        if(before){
          action="update";rev=before.revision+1;
-         const result=await tx.execute(statement("UPDATE "+prefix+"principals SET role=?,enabled=?,approved_by=?,approved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),revision=revision+1 WHERE auth_subject=? AND revision=? AND role<>'owner'",[input.role,Number(input.enabled),input.actorSubject,subject,before.revision]));
+         const result=await tx.execute(statement("UPDATE "+prefix+"principals SET role=?,enabled=?,approved_by=?,approved_at=strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z',revision=revision+1 WHERE auth_subject=? AND revision=? AND role<>'owner'",[input.role,Number(input.enabled),input.actorSubject,subject,before.revision]));
          if(result.rowsAffected!==1)throw fail("40001");
        }else{
          await tx.execute(statement("INSERT INTO "+prefix+"principals(auth_subject,role,enabled,approved_by) VALUES(?,?,?,?)",[subject,input.role,Number(input.enabled),input.actorSubject]));

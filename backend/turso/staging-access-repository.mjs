@@ -64,7 +64,7 @@ export function createStagingAccessRepository(env,createClient,neonDirectory){
           r.requested_by===actorSubject||r.requested_role!=="customer")
          throw fail("staging_separation_required");
        await fixtureCustomer(tx,r.customer_id);
-       const update=await tx.execute({sql:"UPDATE futurebook__staging_access_requests SET status='approved',approved_by=?,approved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status='pending' AND requested_by<>? AND auth_subject=?",
+       const update=await tx.execute({sql:"UPDATE futurebook__staging_access_requests SET status='approved',approved_by=?,approved_at=strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z' WHERE id=? AND status='pending' AND requested_by<>? AND auth_subject=?",
          args:[actorSubject,requestId,actorSubject,verified]});
        if(update.rowsAffected!==1)throw fail("staging_revision_conflict");
        return true;
@@ -84,7 +84,7 @@ export function createStagingAccessRepository(env,createClient,neonDirectory){
        await fixtureCustomer(tx,r.customer_id);
        if((await query(tx,"SELECT 1 FROM futurebook__user_access WHERE auth_subject=? LIMIT 1",[verified])).length)
          throw fail("preexisting_access_requires_review");
-       const stamp=(await query(tx,"SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS granted, strftime('%Y-%m-%dT%H:%M:%fZ','now','+30 minutes') AS expires"))[0];
+       const stamp=(await query(tx,"SELECT strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z' AS granted, strftime('%Y-%m-%dT%H:%M:%f','now','+30 minutes') || '000Z' AS expires"))[0];
        if(!stamp?.granted||!stamp?.expires)throw fail("staging_clock_unavailable");
        await tx.execute({sql:"INSERT INTO futurebook__user_access(auth_subject,role,customer_id,is_active,granted_by,granted_at,expires_at) VALUES(?,'customer',?,1,?,?,?)",
          args:[verified,r.customer_id,"PR15:"+requestId,stamp.granted,stamp.expires]});

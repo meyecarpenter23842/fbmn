@@ -28,6 +28,23 @@ export function sqliteType(pgType) {
   throw new Error("Unsupported source PG type " + type);
 }
 
+// Canonical, sortable UTC with PostgreSQL microsecond precision.
+export function normalizePgTimestamp(value, pgType) {
+  if (typeof value !== "string") throw new Error("Timestamp requires lossless raw PostgreSQL text");
+  const m=/^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(\+00(?::?00)?|Z)?$/.exec(value);
+  if (!m) throw new Error("Invalid PostgreSQL timestamp");
+  const [,day,hour,minute,second,fraction="",zone]=m;
+  const [year,month,dayOfMonth]=day.split("-").map(Number);
+  const leap=year%4===0&&(year%100!==0||year%400===0);
+  const days=[0,31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  if (!year||month<1||month>12||dayOfMonth<1||dayOfMonth>days[month]||
+      Number(hour)>23||Number(minute)>59||Number(second)>59)
+    throw new Error("Invalid PostgreSQL timestamp");
+  const zoned=/^(?:timestamptz|timestamp(?:\(\d+\))? with time zone)$/.test(pgType);
+  if (zoned !== Boolean(zone)) throw new Error("Unexpected PostgreSQL timestamp timezone");
+  return day+"T"+hour+":"+minute+":"+second+"."+fraction.padEnd(6,"0")+"Z";
+}
+
 export function sqliteValue(encoded, pgType) {
   const type = String(pgType).toLowerCase().trim();
   const affinity = sqliteType(type);
@@ -48,6 +65,7 @@ export function sqliteValue(encoded, pgType) {
       throw new Error("DATE must be exported as YYYY-MM-DD");
     return value;
   }
+  if (/^(?:timestamp|timestamptz)/.test(type)) return normalizePgTimestamp(value,type);
   if (type === "boolean") {
     if (value !== true && value !== false) throw new Error("Invalid boolean");
     return value ? 1 : 0;

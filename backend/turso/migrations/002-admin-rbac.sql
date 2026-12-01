@@ -10,7 +10,7 @@ CREATE TABLE fbmn_admin__principals (
  role TEXT NOT NULL CHECK(role IN ('viewer','editor','publisher','pricing','admin','owner','ceo')),
  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
  approved_by TEXT NOT NULL CHECK(length(approved_by)>0 AND instr(approved_by,char(0))=0),
- approved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ approved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision BETWEEN 1 AND 2147483647)
 ) STRICT;
 CREATE UNIQUE INDEX fbmn_admin__principals_single_owner_idx ON fbmn_admin__principals((1)) WHERE role='owner';
@@ -37,7 +37,7 @@ CREATE TABLE fbmn_admin__config_revisions (
  revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 2147483647),
  value_json TEXT NOT NULL CHECK(CASE WHEN json_valid(value_json) THEN json_type(value_json)='object' ELSE 0 END),
  actor_subject TEXT NOT NULL,
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE UNIQUE INDEX fbmn_admin__config_scope_revision_unique ON fbmn_admin__config_revisions(resource_key,COALESCE(channel_code,'_global'),revision);
 CREATE TABLE fbmn_admin__audit_events (
@@ -45,7 +45,7 @@ CREATE TABLE fbmn_admin__audit_events (
  auth_subject TEXT NOT NULL,
  action TEXT NOT NULL CHECK(action IN ('session.read','channels.read','publish.check','pricing.check','catalogue.manage','pricing.private','cms.manage','website.layout','website.catalogue','users.manage')),
  outcome TEXT NOT NULL CHECK(outcome IN ('allowed','denied')),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE INDEX fbmn_admin__audit_actor_at_idx ON fbmn_admin__audit_events(auth_subject,created_at DESC);
 CREATE TABLE fbmn_admin__user01_audit (
@@ -55,6 +55,6 @@ CREATE TABLE fbmn_admin__user01_audit (
  action TEXT NOT NULL CHECK(action IN ('create','update')),
  role TEXT NOT NULL,
  enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE INDEX fbmn_admin__user01_audit_actor_idx ON fbmn_admin__user01_audit(actor_subject,created_at DESC);

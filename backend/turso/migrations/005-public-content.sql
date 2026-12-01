@@ -177,8 +177,8 @@ CREATE TABLE fbmn_public__variants (
  CHECK(retail_price_vnd IS NULL OR retail_price_vnd>=0),
  CHECK(retail_price_vnd IS NULL OR (retail_price_valid_from IS NOT NULL AND (retail_price_valid_until IS NULL OR retail_price_valid_until>=retail_price_valid_from))),
  CHECK(withdrawn_at IS NULL OR published_at IS NOT NULL),
- CHECK(retail_price_valid_from IS NULL OR (length(retail_price_valid_from)=10 AND retail_price_valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')),
- CHECK(retail_price_valid_until IS NULL OR (length(retail_price_valid_until)=10 AND retail_price_valid_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))
+ CHECK(retail_price_valid_from IS NULL OR (length(retail_price_valid_from)=10 AND retail_price_valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND substr(retail_price_valid_from,1,4)<>'0000' AND coalesce(date(retail_price_valid_from,'+0 days')=retail_price_valid_from,0))),
+ CHECK(retail_price_valid_until IS NULL OR (length(retail_price_valid_until)=10 AND retail_price_valid_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND substr(retail_price_valid_until,1,4)<>'0000' AND coalesce(date(retail_price_valid_until,'+0 days')=retail_price_valid_until,0)))
 ) STRICT;
 CREATE UNIQUE INDEX fbmn_public__variants_sku_casefold_key ON fbmn_public__variants(upper(sku));
 CREATE TRIGGER fbmn_public__articles_text_array_insert BEFORE INSERT ON fbmn_public__articles

@@ -13,7 +13,7 @@ CREATE TABLE fbmn_catalog_private__web_app_download_settings (
  android_url TEXT CHECK (android_url IS NULL OR (length(android_url)<=500 AND substr(android_url,1,length('https://play.google.com/store/apps/details'))='https://play.google.com/store/apps/details')),
  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision>=1 AND revision<=9007199254740991),
  updated_by TEXT NOT NULL DEFAULT 'migration',
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__web_app_download_settings_audit (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,5 +22,5 @@ CREATE TABLE fbmn_catalog_private__web_app_download_settings_audit (
  operation TEXT NOT NULL CHECK (operation IN ('save','reset')),
  before_data TEXT NOT NULL CHECK (json_valid(before_data)),
  after_data TEXT NOT NULL CHECK (json_valid(after_data)),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;

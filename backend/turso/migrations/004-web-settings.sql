@@ -9,7 +9,7 @@ CREATE TABLE fbmn_catalog_private__web_home_layout (
  section_order TEXT NOT NULL DEFAULT '["categories","products"]' CHECK(CASE WHEN json_valid(section_order) THEN json_type(section_order)='array' AND json_array_length(section_order)=2 AND ((json_extract(section_order,'$[0]')='categories' AND json_extract(section_order,'$[1]')='products') OR (json_extract(section_order,'$[0]')='products' AND json_extract(section_order,'$[1]')='categories')) ELSE 0 END),
  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision BETWEEN 1 AND 2147483647),
  updated_by TEXT NOT NULL DEFAULT 'migration',
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 -- Preserve text[] element types. JSON null is allowed for historical source arrays;
 -- current API still rejects null/duplicate entries through validateHomeLayout.
@@ -26,14 +26,14 @@ CREATE TABLE fbmn_catalog_private__web_home_layout_audit (
  operation TEXT NOT NULL CHECK(operation IN ('save','reset')),
  before_data TEXT NOT NULL CHECK(json_valid(before_data)),
  after_data TEXT NOT NULL CHECK(json_valid(after_data)),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__web_category_display (
  category_id TEXT NOT NULL PRIMARY KEY CHECK(category_id='p5-uncategorized' OR (length(category_id)=39 AND substr(category_id,1,3)='p5-' AND substr(category_id,4) NOT GLOB '*[^0-9a-f-]*' AND instr(category_id,char(0))=0)),
  mode TEXT NOT NULL DEFAULT 'family' CHECK(mode IN ('family','sku')),
  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision BETWEEN 1 AND 2147483647),
  updated_by TEXT NOT NULL,
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__web_category_display_audit (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,7 +42,7 @@ CREATE TABLE fbmn_catalog_private__web_category_display_audit (
  actor_subject TEXT NOT NULL,
  before_data TEXT NOT NULL CHECK(json_valid(before_data)),
  after_data TEXT NOT NULL CHECK(json_valid(after_data)),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__web_seo_settings (
  kind TEXT NOT NULL CHECK(kind IN ('product','category','article','promotion')),
@@ -53,7 +53,7 @@ CREATE TABLE fbmn_catalog_private__web_seo_settings (
  og_image_path TEXT CHECK(og_image_path IS NULL OR (length(og_image_path)=57 AND substr(og_image_path,1,21)='/api/catalogue-image/' AND substr(og_image_path,22) NOT GLOB '*[^0-9a-f-]*' AND instr(og_image_path,char(0))=0)),
  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision BETWEEN 1 AND 2147483647),
  updated_by TEXT NOT NULL,
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  PRIMARY KEY(kind,slug)
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__web_seo_settings_audit (
@@ -64,5 +64,5 @@ CREATE TABLE fbmn_catalog_private__web_seo_settings_audit (
  revision INTEGER NOT NULL CHECK(revision BETWEEN -2147483648 AND 2147483647),
  before_data TEXT CHECK(before_data IS NULL OR json_valid(before_data)),
  after_data TEXT NOT NULL CHECK(json_valid(after_data)),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;

@@ -15,6 +15,11 @@ test("CEO, push, GSC OAuth and chat business tables enforce opaque secret/fk che
  const chat=(await db.execute("SELECT session_id FROM fbmn_catalog_private__chat_conversations")).rows[0].session_id;
  await db.execute({sql:"INSERT INTO fbmn_catalog_private__chat_turns(session_id,question,answer) VALUES(?,?,?)",args:[chat,"Tư vấn giấy in","Đã nhận thông tin"]});
  assert.equal((await db.execute("SELECT count(*) AS n FROM fbmn_catalog_private__chat_turns_fts WHERE fbmn_catalog_private__chat_turns_fts MATCH 'giấy'")).rows[0].n,1n);
+ await db.execute({sql:"INSERT INTO fbmn_catalog_private__chat_turns(session_id,question,answer) VALUES(?,?,?)",
+  args:[chat,"Công việc in giấy","Đã nhận"]});
+ assert.equal((await db.execute("SELECT count(*) AS n FROM fbmn_catalog_private__chat_turns_fts WHERE fbmn_catalog_private__chat_turns_fts MATCH 'công'")).rows[0].n,1n);
+ assert.equal((await db.execute("SELECT count(*) AS n FROM fbmn_catalog_private__chat_turns_fts WHERE fbmn_catalog_private__chat_turns_fts MATCH 'cong'")).rows[0].n,0n);
+ assert.equal((await db.execute("SELECT count(*) AS n FROM fbmn_catalog_private__chat_turns_fts WHERE fbmn_catalog_private__chat_turns_fts MATCH 'giay'")).rows[0].n,0n);
  await assert.rejects(db.execute({sql:"INSERT INTO fbmn_catalog_private__chat_turns(session_id,question) VALUES(?,?)",args:["bad-session","Xin chào"]}));
  await assert.rejects(db.execute({sql:"INSERT INTO fbmn_catalog_private__ceo_push_subscriptions(endpoint,owner_subject,p256dh,auth) VALUES(?,?,?,?)",args:["short","owner","a".repeat(90),"a".repeat(20)]}));
 });

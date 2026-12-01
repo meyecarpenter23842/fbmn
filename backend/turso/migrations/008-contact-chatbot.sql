@@ -5,7 +5,7 @@ CREATE TABLE fbmn_catalog_private__contact_request_audit (
  request_id TEXT NOT NULL CHECK(length(request_id)=36 AND substr(request_id,9,1)='-' AND substr(request_id,14,1)='-' AND substr(request_id,19,1)='-' AND substr(request_id,24,1)='-' AND length(replace(request_id,'-',''))=32 AND replace(request_id,'-','') NOT GLOB '*[^0-9a-f]*'),
  operation TEXT NOT NULL,
  actor_subject TEXT NOT NULL,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  CHECK(operation IN ('handled','reopen','delete','expire'))
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__contact_requests (
@@ -18,10 +18,10 @@ CREATE TABLE fbmn_catalog_private__contact_requests (
  customer_group TEXT NOT NULL,
  interests TEXT NOT NULL CHECK(CASE WHEN json_valid(interests) THEN json_type(interests)='array' ELSE 0 END),
  message TEXT NOT NULL,
- consent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ consent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  status TEXT NOT NULL DEFAULT 'new',
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  updated_by TEXT,
  PRIMARY KEY (id),
  CHECK(email<>'' OR phone<>''),
@@ -43,7 +43,7 @@ CREATE TABLE fbmn_catalog_private__outsourcing_request_audit (
  request_id TEXT NOT NULL CHECK(length(request_id)=36 AND substr(request_id,9,1)='-' AND substr(request_id,14,1)='-' AND substr(request_id,19,1)='-' AND substr(request_id,24,1)='-' AND length(replace(request_id,'-',''))=32 AND replace(request_id,'-','') NOT GLOB '*[^0-9a-f]*'),
  operation TEXT NOT NULL,
  actor_subject TEXT NOT NULL,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  CHECK(operation IN ('handled','reopen','delete','expire'))
 ) STRICT;
 CREATE TABLE fbmn_catalog_private__outsourcing_requests (
@@ -56,10 +56,10 @@ CREATE TABLE fbmn_catalog_private__outsourcing_requests (
  quantity TEXT NOT NULL DEFAULT '',
  desired_date TEXT NOT NULL DEFAULT '',
  details TEXT NOT NULL,
- consent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ consent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  status TEXT NOT NULL DEFAULT 'new',
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  updated_by TEXT,
  PRIMARY KEY (id),
  CHECK(length(desired_date)<=80),
@@ -79,7 +79,7 @@ CREATE TABLE fbmn_catalog_private__website_chatbot_config (
  config TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(config)),
  revision INTEGER NOT NULL DEFAULT 1,
  updated_by TEXT NOT NULL DEFAULT 'migration',
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
  PRIMARY KEY (singleton),
  CHECK(CASE WHEN json_valid(config) THEN json_type(config)='object' ELSE 0 END),
  CHECK(revision>=1),
@@ -91,7 +91,7 @@ CREATE TABLE fbmn_catalog_private__website_chatbot_config_audit (
  actor_subject TEXT NOT NULL,
  before_data TEXT NOT NULL CHECK(json_valid(before_data)),
  after_data TEXT NOT NULL CHECK(json_valid(after_data)),
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
 ) STRICT;
 CREATE TRIGGER fbmn_contact_interest_insert BEFORE INSERT ON fbmn_catalog_private__contact_requests
 WHEN NOT (json_valid(NEW.interests) AND json_array_length(NEW.interests) BETWEEN 1 AND 8 AND

@@ -74,7 +74,7 @@ test("PostgreSQL DATE and timestamp parsers preserve original text, including mi
   const date=parsers.getTypeParser(1082,"text")("2026-12-01");
   assert.equal(sqliteValue(encodePgCell(date,1082),"date"),"2026-12-01");
   const timestamp="2026-12-01 00:00:00.123456+00";
-  assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(1184,"text")(timestamp),1184),"timestamp with time zone"),timestamp);
+  assert.equal(sqliteValue(encodePgCell(parsers.getTypeParser(1184,"text")(timestamp),1184),"timestamp with time zone"),"2026-12-01T00:00:00.123456Z");
   assert.throws(()=>sqliteValue(encodeCell(new Date("2026-11-30T17:00:00Z")),"date"),/DATE must/);
   assert.throws(()=>encodePgCell(new Date("2026-11-30T17:00:00Z"),1082),/Expected raw PostgreSQL DATE/);
   assert.throws(()=>encodePgCell("2026-12-01T00:00:00Z",1082),/Expected raw PostgreSQL DATE/);
@@ -84,6 +84,20 @@ test("PostgreSQL DATE and timestamp parsers preserve original text, including mi
   assert.equal(sqliteValue(encodePgCell("null",114),"json"),"null");
   assert.equal(sqliteValue(encodePgCell(null,114),"json"),null);
   assert.equal(snapshotPgTypes((oid,format)=>v=>[oid,format,v]).getTypeParser(23,"text")("7")[0],23);
+});
+
+test("timestamps retain six-digit fractions and chronological ordering",()=>{
+ const raw=value=>sqliteValue(["json",value],"timestamp with time zone");
+ const before=raw("2026-12-01 00:01:00+00");
+ const after=raw("2026-12-01 23:00:00.000001+00");
+ assert.equal(before,"2026-12-01T00:01:00.000000Z");
+ assert.equal(after,"2026-12-01T23:00:00.000001Z");
+ assert.ok(before<after);
+ assert.equal(raw("2024-02-29 23:59:59.999999+00"),"2024-02-29T23:59:59.999999Z");
+ assert.equal(sqliteValue(["json","2026-12-01 01:02:03.4"],"timestamp without time zone"),"2026-12-01T01:02:03.400000Z");
+ for(const invalid of ["2023-02-29 00:00:00+00","2026-99-99 00:00:00+00","2026-12-01 25:00:00+00","2026-12-01 00:00:00+07"])
+  assert.throws(()=>raw(invalid),/Invalid PostgreSQL timestamp|Unexpected PostgreSQL timestamp timezone/);
+ assert.throws(()=>sqliteValue(encodeCell(new Date("2026-12-01T00:00:00Z")),"timestamp with time zone"),/lossless raw/);
 });
 
 const exampleTable=(schema,name,values)=>({

@@ -47,7 +47,7 @@ export function createAppDownloadRepository(env,createClient,validateSettings) {
           const before=checked(await read(tx));
           if(before.revision!==candidate.revision)throw Error("revision_conflict");
           const result=await tx.execute({sql:"UPDATE "+TABLE+
-            " SET popup_enabled=?,button_enabled=?,first_delay_ms=?,cooldown_minutes=?,title=?,message=?,ios_url=?,android_url=?,revision=revision+1,updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE singleton=1 AND revision=? RETURNING "+COLUMNS,
+            " SET popup_enabled=?,button_enabled=?,first_delay_ms=?,cooldown_minutes=?,title=?,message=?,ios_url=?,android_url=?,revision=revision+1,updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z' WHERE singleton=1 AND revision=? RETURNING "+COLUMNS,
             args:[Number(candidate.popupEnabled),Number(candidate.buttonEnabled),candidate.firstDelayMs,candidate.cooldownMinutes,candidate.title,candidate.message,candidate.iosUrl,candidate.androidUrl,subject,candidate.revision]});
           if(result.rows.length!==1)throw Error("revision_conflict");
           const after=checked(fromRow(result.rows[0]));
