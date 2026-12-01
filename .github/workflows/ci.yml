@@ -35,6 +35,12 @@ jobs:
         run: npm run typecheck
       - name: Unit and foundation smoke tests
         run: npm test
+      - name: Install isolated Turso migration dependencies
+        run: npm install --include=dev --no-audit --no-fund --no-package-lock
+        working-directory: backend/turso
+      - name: Run all Turso migration and backup regression tests (offline)
+        run: npm test
+        working-directory: backend/turso
       - name: Build Next.js
         run: npm run build
         env:
