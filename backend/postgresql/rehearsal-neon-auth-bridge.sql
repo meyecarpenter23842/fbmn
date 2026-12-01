@@ -31,6 +31,23 @@ BEGIN
      OR to_regprocedure('futurebook.approve_staging_customer_request(uuid,text)') IS NULL THEN
     RAISE EXCEPTION 'Wrong target database, missing restore or existing Auth bridge';
   END IF;
+  -- Source Neon 18.7 uses the built-in C.UTF-8 database default, version 1.
+  -- The catalog default collation name alone is not proof of equal semantics.
+  IF NOT EXISTS (SELECT 1 FROM pg_database d WHERE d.datname=current_database()
+      AND d.datlocprovider='b' AND d.datlocale='C.UTF-8'
+      AND d.datcollate='C.UTF-8' AND d.datctype='C.UTF-8'
+      AND d.datcollversion='1' AND pg_database_collation_actual_version(d.oid)='1') THEN
+    RAISE EXCEPTION 'Auth FDW database default collation differs from reviewed Neon source';
+  END IF;
+  -- Only the trusted local postgres administrator may assume the mapping owner.
+  -- NOLOGIN does not prevent a login from inheriting or SET ROLE via membership.
+  -- MEMBER also rejects dormant membership paths (including grantable roles).
+  IF EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolcanlogin AND r.rolname<>'postgres'
+      AND (pg_has_role(r.oid,(SELECT oid FROM pg_roles WHERE rolname='neondb_owner'),'SET')
+        OR pg_has_role(r.oid,(SELECT oid FROM pg_roles WHERE rolname='neondb_owner'),'USAGE')
+        OR pg_has_role(r.oid,(SELECT oid FROM pg_roles WHERE rolname='neondb_owner'),'MEMBER'))) THEN
+    RAISE EXCEPTION 'Unexpected login role with Auth FDW owner membership';
+  END IF;
 END
 $guard$;
 CREATE EXTENSION IF NOT EXISTS postgres_fdw;

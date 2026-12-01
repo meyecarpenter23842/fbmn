@@ -50,6 +50,7 @@ jobs:
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           docker run -d --name "$name" --network none \
             -e POSTGRES_DB=fbmn_rehearsal -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -e 'POSTGRES_INITDB_ARGS=--locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8' \
             postgres:18.7 -c listen_addresses='' >/dev/null
           for attempt in $(seq 1 60); do
             if docker exec "$name" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres -d fbmn_rehearsal' >/dev/null 2>&1; then break; fi
@@ -119,6 +120,14 @@ jobs:
             docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal \
               -v neon_auth_host=ep-ci-fixture.region.neon.tech -v neon_auth_branch_id=br-ci-fixture "$@"
           }
+          # Reject pre-existing owner membership even before the bridge exists.
+          auth_psql -c "CREATE ROLE ci_auth_login LOGIN NOINHERIT"
+          auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
+          if auth_psql < backend/postgresql/rehearsal-neon-auth-bridge.sql > "$output" 2>&1; then
+            echo 'ERROR: unsafe Auth owner membership accepted at creation'; exit 1
+          fi
+          grep -Fq 'Unexpected login role with Auth FDW owner membership' "$output"
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
           auth_psql < backend/postgresql/rehearsal-neon-auth-bridge.sql
           auth_psql -c "CREATE USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (user 'fbmn_vps_auth_reader', password 'ci-placeholder-not-a-secret')"
           # Positive local guard only: do not attempt a remote connection.
@@ -134,6 +143,27 @@ jobs:
               echo 'ERROR: unsafe FDW passed local guard'; exit 1
             fi
           }
+          # SET-only direct and transitive membership are not captured by NOLOGIN
+          # or by checking just effective inherited table privileges.
+          auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
+          reject_auth 'Unexpected login role with Auth FDW owner membership'
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
+          auth_psql -c "CREATE ROLE ci_auth_group NOLOGIN NOINHERIT"
+          auth_psql -c "GRANT neondb_owner TO ci_auth_group WITH INHERIT FALSE, SET TRUE"
+          auth_psql -c "GRANT ci_auth_group TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
+          reject_auth 'Unexpected login role with Auth FDW owner membership'
+          auth_psql -c "REVOKE ci_auth_group FROM ci_auth_login"
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_group"
+          auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT TRUE, SET FALSE"
+          reject_auth 'Unexpected login role with Auth FDW owner membership'
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
+          # Same name/type/nullability but wrong collation must be rejected.
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN email TYPE text COLLATE pg_catalog."C"'
+          reject_auth 'Unexpected Auth FDW column definition or options'
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN email TYPE text COLLATE pg_catalog."default"'
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN name TYPE text COLLATE pg_catalog."C"'
+          reject_auth 'Unexpected Auth FDW column definition or options'
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN name TYPE text COLLATE pg_catalog."default"'
           for item in 'sslmode|require|verify-full' 'sslrootcert|/tmp/untrusted.pem|/etc/ssl/certs/ca-certificates.crt' 'dbname|otherdb|neondb' 'port|5433|5432' 'updatable|true|false' 'truncatable|true|false' 'connect_timeout|9|3'; do
             IFS='|' read -r option bad good <<< "$item"
             auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (SET $option '$bad')"

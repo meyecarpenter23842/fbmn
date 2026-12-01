@@ -32,6 +32,23 @@ BEGIN
   IF v_owner_oid IS NULL THEN
     RAISE EXCEPTION 'Expected local NOLOGIN Auth bridge owner';
   END IF;
+  -- Source Neon 18.7 uses the built-in C.UTF-8 database default, version 1.
+  -- The catalog default collation name alone is not proof of equal semantics.
+  IF NOT EXISTS (SELECT 1 FROM pg_database d WHERE d.datname=current_database()
+      AND d.datlocprovider='b' AND d.datlocale='C.UTF-8'
+      AND d.datcollate='C.UTF-8' AND d.datctype='C.UTF-8'
+      AND d.datcollversion='1' AND pg_database_collation_actual_version(d.oid)='1') THEN
+    RAISE EXCEPTION 'Auth FDW database default collation differs from reviewed Neon source';
+  END IF;
+  -- Only the trusted local postgres administrator may assume the mapping owner.
+  -- NOLOGIN does not prevent a login from inheriting or SET ROLE via membership.
+  -- MEMBER also rejects dormant membership paths (including grantable roles).
+  IF EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolcanlogin AND r.rolname<>'postgres'
+      AND (pg_has_role(r.oid,v_owner_oid,'SET')
+        OR pg_has_role(r.oid,v_owner_oid,'USAGE')
+        OR pg_has_role(r.oid,v_owner_oid,'MEMBER'))) THEN
+    RAISE EXCEPTION 'Unexpected login role with Auth FDW owner membership';
+  END IF;
   SELECT s.oid INTO v_server_oid
     FROM pg_foreign_server s JOIN pg_foreign_data_wrapper w ON w.oid=s.srvfdw
     WHERE s.srvname='fbmn_neon_auth' AND w.fdwname='postgres_fdw'
@@ -65,10 +82,16 @@ BEGIN
     RAISE EXCEPTION 'Unexpected Auth FDW foreign table options or owner';
   END IF;
   IF ARRAY(SELECT a.attname::text||':'||format_type(a.atttypid,a.atttypmod)
-      ||':'||a.attnotnull::text FROM pg_attribute a
+      ||':'||a.attnotnull::text||':'||
+        CASE WHEN a.attcollation=0 THEN 'none'
+             WHEN a.attcollation='pg_catalog."default"'::regcollation
+                  AND cl.collprovider='d' AND cl.collisdeterministic THEN 'pg_catalog.default'
+             ELSE 'unexpected' END
+      FROM pg_attribute a LEFT JOIN pg_collation cl ON cl.oid=a.attcollation
       WHERE a.attrelid=v_table_oid AND a.attnum>0 AND NOT a.attisdropped
       ORDER BY a.attnum)
-      IS DISTINCT FROM ARRAY['id:uuid:true','name:text:true','email:text:true','emailVerified:boolean:true']
+      IS DISTINCT FROM ARRAY['id:uuid:true:none','name:text:true:pg_catalog.default',
+        'email:text:true:pg_catalog.default','emailVerified:boolean:true:none']
     OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=v_table_oid
       AND a.attnum>0 AND NOT a.attisdropped AND coalesce(cardinality(a.attfdwoptions),0)<>0) THEN
     RAISE EXCEPTION 'Unexpected Auth FDW column definition or options';

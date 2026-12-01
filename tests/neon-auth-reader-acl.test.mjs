@@ -64,3 +64,22 @@ test('Auth bridge requires fresh explicit verified production host and branch; T
  assert.ok(verify.indexOf("Unexpected Auth FDW mapping options")<verify.indexOf("SET LOCAL ROLE neondb_owner;"));
  assert.match(verify,/obj_description\(s\.oid,'pg_foreign_server'\)=current_setting\('fbmn\.verified_auth_branch'\)/);
 });
+
+test('Auth FDW rejects direct/transitive SET and inherited owner membership and mismatched source collation before reads',()=>{
+ const bridge=readFileSync(new URL('../backend/postgresql/rehearsal-neon-auth-bridge.sql',import.meta.url),'utf8');
+ const verify=readFileSync(new URL('../backend/postgresql/verify-rehearsal-neon-auth.sql',import.meta.url),'utf8');
+ for(const script of [bridge,verify]) {
+  assert.match(script,/r\.rolcanlogin AND r\.rolname<>'postgres'/);
+  for(const privilege of ['SET','USAGE','MEMBER']) assert.ok(script.includes("'"+privilege+"')"),privilege);
+  assert.match(script,/pg_has_role\(r\.oid,/);
+  assert.match(script,/d\.datlocprovider='b' AND d\.datlocale='C\.UTF-8'/);
+  assert.match(script,/d\.datcollversion='1' AND pg_database_collation_actual_version\(d\.oid\)='1'/);
+ }
+ assert.match(verify,/a\.attcollation='pg_catalog\."default"'::regcollation/);
+ assert.match(verify,/cl\.collprovider='d' AND cl\.collisdeterministic/);
+ assert.match(verify,/'email:text:true:pg_catalog\.default'/);
+ assert.ok(bridge.indexOf('Unexpected login role with Auth FDW owner membership')<bridge.indexOf('CREATE SERVER'));
+ for(const message of ['Unexpected login role with Auth FDW owner membership','Auth FDW database default collation differs','Unexpected Auth FDW column definition']) {
+  assert.ok(verify.indexOf(message)>0 && verify.indexOf(message)<verify.indexOf('SET LOCAL ROLE neondb_owner;'),message);
+ }
+});
