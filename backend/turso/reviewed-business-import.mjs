@@ -81,7 +81,8 @@ function assertSourceContracts(snapshot,id,expected){
  const meta=snapshot.metadata;
  if(!Array.isArray(meta?.constraints)||!Array.isArray(meta?.indexes))fail("source_schema_drift");
  const canonical=(items,fields)=>JSON.stringify(items.map(v=>fields.map(k=>v?.[k])).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
- const sourceConstraints=meta.constraints.filter(v=>v.schema_name===expected.schema&&v.table_name===expected.name);
+ // PostgreSQL contype='n' encodes NOT NULL; compare it via columns.required.
+ const sourceConstraints=meta.constraints.filter(v=>v.schema_name===expected.schema&&v.table_name===expected.name&&v.kind!=="n");
  const sourceIndexes=meta.indexes.filter(v=>v.schema_name===expected.schema&&v.table_name===expected.name);
  if(canonical(sourceConstraints,["name","kind","definition"])!==canonical(expected.constraints,["name","kind","definition"])||
     canonical(sourceIndexes,["name","definition"])!==canonical(expected.indexes,["name","definition"]))
