@@ -72,6 +72,7 @@ test("rehearsal templates have no routes, cron, R2, provider or production bindi
    .split("\n").filter(s=>!s.trimStart().startsWith("//")).join("\n"));
   assert.equal(config.name,"fbmn-"+target+"-http-rehearsal");assert.equal(config.workers_dev,false);assert.equal(config.preview_urls,false);
   assert.equal(config.main,"./http-rehearsal-entry.mjs");
+  assert.equal(Object.hasOwn(config,"vars"),false,"Auth URLs must be injected after a fresh live production lookup");
   for(const k of ["routes","triggers","r2_buckets","services","queues"])assert.equal(Object.hasOwn(config,k),false);
   if(target==="admin")assert.deepEqual(config.hyperdrive,[{binding:"ADMIN_HYPERDRIVE",id:"424c1a1470184416821817fc74d742f7"}]);
   else assert.equal(Object.hasOwn(config,"hyperdrive"),false);
