@@ -10,7 +10,8 @@
     "import:landing": "node import-landing.mjs",
     "preflight:turso": "node preflight-turso.mjs",
     "build:backup-worker": "wrangler deploy --config wrangler.backup.json --dry-run --outdir .backup-worker-build",
-    "rehearse:reviewed": "node rehearse-reviewed.mjs"
+    "rehearse:reviewed": "node rehearse-reviewed.mjs",
+    "import:reviewed": "node import-reviewed-live.mjs"
   },
   "dependencies": {
     "pg": "8.16.3",

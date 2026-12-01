@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {createClient} from "@libsql/client";
-import {createSnapshot} from "../snapshot.mjs";
+import {createSnapshot,encryptSnapshot} from "../snapshot.mjs";
+import {verifyReviewedDestination} from "../verify-reviewed-destination.mjs";
+import {runReviewedImport,requestedImportAction,importApprovalPhrase} from "../import-reviewed-live.mjs";
 import {EXPECTED_TABLES} from "../production-inventory.mjs";
 import {initializeReviewedSchema,loadReviewedBusiness,prepareReviewedBusiness,REVIEWED_TABLES} from "../reviewed-business-import.mjs";
 const inv=JSON.parse(await readFile(new URL("../business-inventory.json",import.meta.url),"utf8"));
@@ -103,4 +105,42 @@ test("reviewed importer rejects any unrecognized extra table despite allowing FT
  const db=await dbFixture(t);
  await db.execute("CREATE TABLE suspicious_shadow (id TEXT) STRICT");
  await assert.rejects(loadReviewedBusiness(db,fixture()),/reviewed_target_schema_mismatch/);
+});
+
+test("encrypted real-target runner defaults to read-only precheck and requires restored backup + frozen writes",async t=>{
+ const db=createClient({url:"file::memory:",intMode:"bigint"});t.after(()=>db.close());
+ const passphrase="synthetic-passphrase-24-characters";
+ const snapshot=fixture(),archive=encryptSnapshot(snapshot,passphrase);
+ const env={TURSO_DATABASE_URL:"libsql://fbmn-production-test.turso.io",
+  TURSO_AUTH_TOKEN:"synthetic",FBMN_EXPORT_PATH:"synthetic.enc.json",
+  FBMN_EXPORT_PASSPHRASE:passphrase};
+ const options=[];
+ const client=config=>{
+  options.push(config);
+  return {execute:stmt=>db.execute(stmt),executeMultiple:query=>db.executeMultiple(query),
+   transaction:mode=>db.transaction(mode),close(){}};
+ };
+ const run=changes=>runReviewedImport({...env,...changes},{loadArchive:async()=>archive,createDb:client});
+ assert.equal(requestedImportAction(env),"precheck");
+ const precheck=await run({});
+ assert.equal(precheck.target_empty,true);
+ assert.equal(precheck.business_tables,84);
+ assert.equal(precheck.auth_tables_to_copy,0);
+ assert.equal((await db.execute("SELECT count(*) AS n FROM sqlite_master WHERE type='table'")).rows[0].n,0n);
+ const attempted={FBMN_REVIEWED_IMPORT_ACTION:"apply",FBMN_REVIEWED_IMPORT_APPROVAL:importApprovalPhrase};
+ await assert.rejects(run(attempted),/reviewed_import_requires_backup_freeze_and_approval/);
+ await assert.rejects(run({...attempted,FBMN_SOURCE_WRITES_FROZEN:"true"}),/reviewed_import_requires_backup_freeze_and_approval/);
+ const applied=await run({...attempted,FBMN_SOURCE_WRITES_FROZEN:"true",
+  FBMN_EXTERNAL_ENCRYPTED_BACKUP_RESTORED:"true"});
+ assert.equal(applied.action,"apply");assert.equal(applied.business_tables,84);
+ assert.equal(applied.business_rows,6);assert.equal(applied.auth_tables_copied,0);
+ assert.equal(applied.production_cutover,false);
+ assert.ok(options.every(x=>x.intMode==="bigint"));
+ const verified=await run({FBMN_REVIEWED_IMPORT_ACTION:"verify"});
+ assert.equal(verified.action,"verify");assert.equal(verified.business_rows,6);
+ assert.equal((await db.execute("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE '%neon_auth%'")).rows[0].n,0n);
+ await assert.rejects(run({...attempted,FBMN_SOURCE_WRITES_FROZEN:"true",
+  FBMN_EXTERNAL_ENCRYPTED_BACKUP_RESTORED:"true"}),/reviewed_import_requires_empty_target/);
+ await db.execute("UPDATE fbmn_catalog__skus SET barcode='unauthorized-drift' WHERE sku_cong_ty='0001'");
+ await assert.rejects(verifyReviewedDestination(db,snapshot),/reviewed_destination_checksum_mismatch/);
 });
