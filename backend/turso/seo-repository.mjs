@@ -19,14 +19,14 @@ function publicRow(row){
 export function createSeoRepository(env,createClient){
  const config=tursoTargetConfig(env);
  if(typeof createClient!=="function")throw Error("seo_unavailable");
- async function use(work){
+ async function withClient(work){
   const client=createClient(config);
   try{return await work(client);}finally{client.close();}
  }
  return Object.freeze({
   list(page){
    if(!Number.isInteger(page)||page<1||page>50)throw Error("invalid_page");
-   return use(async c=>{
+   return withClient(async c=>{
     const result=await c.execute({sql:"SELECT "+COLS+" FROM "+TABLE+" ORDER BY kind,slug LIMIT 201 OFFSET ?",args:[200*(page-1)]});
     return {items:result.rows.slice(0,200).map(r=>{
      const v=record(r);return {kind:v.kind,slug:v.slug,mode:v.mode,title:v.seo_title,
@@ -37,7 +37,7 @@ export function createSeoRepository(env,createClient){
   save(candidate,subject){
    const v=parseSeoSetting({...candidate,operation:"save",ogImagePath:candidate?.image});
    if(!v||typeof subject!=="string"||!subject)throw Error("invalid_seo_setting");
-   return use(async client=>{
+   return withClient(async client=>{
     const tx=await client.transaction("write");
     try{
      const previous=await tx.execute({sql:"SELECT "+COLS+" FROM "+TABLE+" WHERE kind=? AND slug=?",args:[v.kind,v.slug]});
@@ -56,7 +56,7 @@ export function createSeoRepository(env,createClient){
     }finally{tx.close();}
    });
   },
-  publicProjection:()=>use(async c=>{
+  publicProjection:()=>withClient(async c=>{
    const result=await c.execute("SELECT kind,slug,mode,CASE WHEN mode='custom' THEN seo_title ELSE '' END AS title,CASE WHEN mode='custom' THEN meta_description ELSE '' END AS description,CASE WHEN mode='custom' AND kind='product' THEN og_image_path ELSE NULL END AS image FROM "+TABLE+" ORDER BY kind,slug LIMIT 10001");
    if(result.rows.length>10000)throw Error("seo_unavailable");
    return result.rows.map(publicRow);
