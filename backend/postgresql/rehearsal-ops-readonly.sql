@@ -1,0 +1,66 @@
+-- Rehearsal only. REVIEW BEFORE RUNNING. Never execute on Neon/production.
+-- Run as local postgres against fbmn_rehearsal. Does not create credentials.
+BEGIN;
+DO $guard$
+BEGIN
+  IF current_database() <> 'fbmn_rehearsal' THEN
+    RAISE EXCEPTION 'Wrong database: rehearsal only';
+  END IF;
+END
+$guard$;
+CREATE ROLE fbmn_ops_readonly NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE fbmn_ops_readonly SET default_transaction_read_only = on;
+ALTER ROLE fbmn_ops_readonly SET statement_timeout = '4s';
+ALTER ROLE fbmn_ops_readonly SET lock_timeout = '1s';
+GRANT CONNECT ON DATABASE fbmn_rehearsal TO fbmn_ops_readonly;
+CREATE SCHEMA fbmn_ops AUTHORIZATION neondb_owner;
+REVOKE ALL ON SCHEMA fbmn_ops FROM PUBLIC;
+GRANT USAGE ON SCHEMA fbmn_ops TO fbmn_ops_readonly;
+
+-- The fixed schema allowlist and identifier quoting prevent caller-controlled SQL.
+-- This function exposes exact aggregate counts, not table content.
+CREATE FUNCTION fbmn_ops.counts()
+RETURNS TABLE(schema_name text,row_count bigint)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+DECLARE s text; t record; total bigint; n bigint;
+BEGIN
+  FOREACH s IN ARRAY ARRAY['fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook']
+  LOOP
+    total := 0;
+    FOR t IN SELECT c.relname FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace ns ON ns.oid=c.relnamespace
+      WHERE ns.nspname=s AND c.relkind IN ('r','p') AND NOT c.relispartition
+    LOOP
+      EXECUTE format('SELECT count(*) FROM %I.%I',s,t.relname) INTO n;
+      total := total+n;
+    END LOOP;
+    schema_name := s;
+    row_count := total;
+    RETURN NEXT;
+  END LOOP;
+END
+$fn$;
+ALTER FUNCTION fbmn_ops.counts() OWNER TO neondb_owner;
+REVOKE ALL ON FUNCTION fbmn_ops.counts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fbmn_ops.counts() TO fbmn_ops_readonly;
+
+CREATE FUNCTION fbmn_ops.session_summary()
+RETURNS TABLE(allowed bigint,denied bigint,last_allowed_epoch bigint)
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+  SELECT count(*) FILTER (WHERE outcome='allowed'),
+         count(*) FILTER (WHERE outcome='denied'),
+         extract(epoch FROM max(created_at) FILTER (WHERE outcome='allowed'))::bigint
+  FROM fbmn_admin.audit_events
+  WHERE action='session.read'
+$fn$;
+ALTER FUNCTION fbmn_ops.session_summary() OWNER TO neondb_owner;
+REVOKE ALL ON FUNCTION fbmn_ops.session_summary() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fbmn_ops.session_summary() TO fbmn_ops_readonly;
+COMMIT;
+-- Before enabling LOGIN, verify no effective grants on any business/auth table,
+-- no public-schema CREATE, no executable unsafe SECURITY DEFINER functions.
+-- Provision a separate password and Hyperdrive through the approved secret path.

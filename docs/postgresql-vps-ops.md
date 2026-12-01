@@ -1,0 +1,33 @@
+# PostgreSQL VPS — vận hành qua comment Issue #131
+Ngày 01/12/2026. Theo yêu cầu Owner: bổ sung deploy và đọc DB qua comment để xử lý lỗi sau cutover.
+
+**Trạng thái: draft — chưa có workflow đang chạy, chưa chạy SQL, chưa deploy.**
+Issue điều khiển: https://github.com/meyecarpenter23842/fbmn/issues/131 .
+CEO tiếp tục Issue #72; giữ nguyên các lệnh deploy PR hiện có. Không sử dụng branch/PR #130 Turso.
+
+## Hạ tầng đã xác minh
+- VPS PostgreSQL 18.7, database thử nghiệm fbmn_rehearsal. Backup/restore 84 bảng; lệch Audit và hai bảng mail CEO do production phát sinh sau snapshot.
+- Tunnel fbmn-oracle-postgresql healthy; Workers VPC fbmn-postgresql-rehearsal; Hyperdrive Admin thử nghiệm 424c1a1470184416821817fc74d742f7, cache off, soft limit 5. Không dùng role Admin này cho diagnostic.
+- PostgreSQL localhost, SSL on. VPC cert verification tạm disabled; phải hoàn thiện trust chain trước production.
+- Neon Auth giữ nguyên. 4 function cần tách phụ thuộc neon_auth.user: fbmn_admin.user01_list_staff, fbmn_admin.user01_save_staff, futurebook.activate_staging_customer_request, futurebook.approve_staging_customer_request.
+
+## Hợp đồng lệnh
+Chính xác một dòng, không nhận SQL/shell tự do. `/db rehearsal health`, `/db rehearsal schema`, `/db rehearsal counts`, `/db rehearsal activity`, `/db rehearsal session` chỉ đọc bản rehearsal. Lệnh `/db health` (tương tự schema/counts/activity/session) dành riêng production sau cutover, tuyệt đối không tự fallback sang rehearsal hoặc Neon.
+- Health: role/database đúng, version và thời gian đáp ứng.
+- Schema: số bảng/view/sequence; bổ sung kiểm tra FK và diff ACL trước nghiệm thu.
+- Counts: aggregate số dòng theo 5 schema, không lấy bản ghi.
+- Activity: tổng kết nối/khóa chờ/transaction/deadlock, không in pg_stat_activity.query.
+- Session: tổng audit allowed/denied, thời điểm thành công cuối, không in JWT/email/subject.
+- Deploy: `/deploy website production` giữ stage-only hiện hành, `/deploy admin production`, `/deploy admin worker staging`, `/deploy public worker staging`. Hai Worker tên staging thực tế đang phục vụ production; mọi lệnh này phải áp dụng cổng release production.
+- Read cho hai Owner ID 319881287, 289114331. Deploy ban đầu giới hạn đúng Owner repo phụ 319881287 để không nới lỏng gate hiện tại. CEO giữ chính sách riêng.
+
+## Implementation gates
+1. scripts/authorize-ops-comment.mjs: parser allowlist, repo, issue, actor numeric ID. Không phải gate release đầy đủ.
+2. backend/admin-api/ops-db-probe.mjs và backend/postgresql/rehearsal-ops-readonly.sql: fixed query, read-only transaction, exact role/DB; SQL chỉ rehearsal, chưa chạy. Kiểm tra effective grants, PUBLIC grants và SECURITY DEFINER trước khi bật LOGIN. Không cấp SELECT bảng nghiệp vụ hay pg_read_all_stats. Dùng Hyperdrive riêng, giới hạn nhỏ, TLS xác minh.
+3. Tạo probe Worker riêng có auth service token, endpoint cố định, rate limit, response/schema whitelist và timeout; không log secrets/raw query. GitHub Actions trên trusted main gọi endpoint qua environment riêng và secret, không truyền SQL. Chỉ trả tổng hợp đã lọc ở Actions summary và comment link. Production probe chỉ sau migration được Owner duyệt.
+4. Nối Issue #131 vào các deploy workflow hiện có. Xác minh actor, exact main SHA, latest reviewed merged PR, PR CI/main CI phù hợp, Codex sạch, tree của hai repo main trùng live trước deploy; nếu upstream không đọc được phải dừng hoặc dùng cơ chế bằng chứng đồng bộ đã được Owner duyệt. Không thay deploy PR cũ, không deploy từ comment PR source chưa review, không dùng tên staging để lách production approval. Không tự chạy migration.
+5. CI/unit test negative cases, review Codex, smoke test comment thật rehearsal, kiểm thử quyền và khôi phục. Sau sync local/upstream mới cho phép deployment. Backup R2 mã hóa + restore test, final write freeze/delta verification và rollback trước cutover.
+
+## Không được đánh dấu xong trước khi
+- Worker/Hyperdrive read thực tế từ GitHub Actions, SQL injection/authorization negative tests, kết quả không rò rỉ dữ liệu.
+- Gate release qua CI, review, sync, thử đúng mục tiêu, SHA/deployment ID. Production approval riêng.
