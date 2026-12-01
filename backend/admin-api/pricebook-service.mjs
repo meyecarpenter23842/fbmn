@@ -48,7 +48,7 @@ function validEdit(x){
     (x.effective_until===null||dateOk(x.effective_until))&&
     x.confirm==="CAP_NHAT_GIA_NHAP";
 }
-export async function handlePricebook({request,actor,db}){
+export async function handlePricebook({request,actor,db,repository}){
   if((!canRead.has(actor?.role)&&!actor?.permissions?.includes("admin.pricing.read")&&!actor?.permissions?.includes("admin.pricing.write"))||typeof actor.subject!=="string")return error(403,"pricing_forbidden");
   const url=new URL(request.url);
   if(url.pathname!=="/v1/admin/pricing/entries")return error(404,"not_found");
@@ -57,6 +57,7 @@ export async function handlePricebook({request,actor,db}){
       url.searchParams.getAll("sku").length!==1||!skuOk(url.searchParams.get("sku")))
       return error(400,"invalid_sku");
     try{
+      if(repository!==undefined)return reply(200,await (await repository()).list(url.searchParams.get("sku"),actor.role==="owner"));
       const result=await db(c=>c.query(
         "SELECT id::text AS id,sku_cong_ty,price_kind,customer_id::text AS customer_id,"+
         "amount_vnd::text AS amount_vnd,currency,vat_included,vat_rate_bps,"+
@@ -77,6 +78,11 @@ export async function handlePricebook({request,actor,db}){
   if(request.method==="POST"&&!validEntry(input))return error(400,"invalid_price_draft");
   if(request.method==="PATCH"&&!validEdit(input))return error(400,"invalid_price_revision");
   try{
+    if(repository!==undefined){
+      const pricebook=await repository();
+      if(request.method==="POST")return reply(201,await pricebook.create(input,actor.subject));
+      return reply(200,await pricebook.update(input,actor.subject));
+    }
     if(request.method==="POST"){
       const saved=await tx(db,async c=>{
         const result=await c.query(
@@ -125,6 +131,7 @@ export async function handlePricebook({request,actor,db}){
     return reply(200,saved);
   }catch(e){
     if(e?.code==="23505"||e?.code==="23503"||e?.code==="23514"||
+       (typeof e?.code==="string"&&e.code.startsWith("SQLITE_CONSTRAINT"))||
        e?.message==="pricebook_conflict")return error(409,"pricebook_conflict");
     return error(503,"pricebook_unavailable");
   }

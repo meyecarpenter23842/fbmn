@@ -7,6 +7,7 @@ import { appDownloadMode, tursoAppDownload } from "./turso-app-download.mjs";
 import { seoMode, tursoSeo } from "./turso-seo.mjs";
 import {siteMode,tursoSiteSettings} from "./turso-website-settings.mjs";
 import {inboxMode,tursoInbox} from "./turso-inbox.mjs";
+import {pricebookMode,tursoPricebook} from "./turso-pricebook.mjs";
 
 const ACCOUNT = "SELECT role::text AS role, enabled FROM fbmn_admin.principals WHERE auth_subject = $1";
 const SCOPES = "SELECT channel_code FROM fbmn_admin.principal_channels WHERE auth_subject = $1 ORDER BY channel_code";
@@ -58,7 +59,7 @@ export function createAdminStagingWorker({ createDbClient = opts => new Client(o
           return await work(client);
         } finally { await client.end(); }
       };
-      let appDownloadRepository,seoRepository,homeLayoutRepository,categoryDisplayRepository,contactInboxRepository,outsourcingInboxRepository;
+      let appDownloadRepository,seoRepository,homeLayoutRepository,categoryDisplayRepository,contactInboxRepository,outsourcingInboxRepository,pricebookRepository;
       try {
         if(appDownloadMode(env)==="turso")appDownloadRepository=()=>tursoAppDownload(env);
         if(seoMode(env)==="turso")seoRepository=()=>tursoSeo(env);
@@ -70,9 +71,11 @@ export function createAdminStagingWorker({ createDbClient = opts => new Client(o
           contactInboxRepository=()=>tursoInbox(env);
         if(inboxMode(env,"FBMN_ADMIN_OUTSOURCING_INBOX_DB")==="turso")
           outsourcingInboxRepository=()=>tursoInbox(env);
+        if(pricebookMode(env)==="turso")
+          pricebookRepository=()=>tursoPricebook(env);
       } catch { return unavailable(); }
       const api = createAdminApi({
-        appDownloadRepository,seoRepository,homeLayoutRepository,categoryDisplayRepository,contactInboxRepository,outsourcingInboxRepository,
+        appDownloadRepository,seoRepository,homeLayoutRepository,categoryDisplayRepository,contactInboxRepository,outsourcingInboxRepository,pricebookRepository,
         allowedOrigins: env.ADMIN_ALLOWED_ORIGINS.split(",").map(s => s.trim()).filter(Boolean),
         verifyToken: token => verifyManagedNeonJwt(token, jwks, env.NEON_AUTH_ISSUER),
         loadActor: subject => db(async client => {
