@@ -22,7 +22,7 @@ const reviewed=Object.freeze([
  ...["ceo_ads_approvals","ceo_ads_audit","ceo_ads_connections","ceo_ads_drafts","ceo_gsc_oauth_grants","ceo_inbox_reads","ceo_mail_catalog","ceo_mail_scan","ceo_push_delivery_receipts","ceo_push_events","ceo_push_subscriptions","ceo_request_reads","chat_conversations","chat_turns"].map(n=>"fbmn_catalog_private."+n)
 ]);
 export const REVIEWED_TABLES=reviewed;
-const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql","008-contact-chatbot.sql","009-cms-catalogue.sql","010-ceo-chat.sql"]);
+const ddlFiles=Object.freeze(["001-app-download.sql","002-admin-rbac.sql","003-catalogue.sql","004-web-settings.sql","005-public-content.sql","006-futurebook.sql","007-private-pricing.sql","008-contact-chatbot.sql","009-cms-catalogue.sql","010-ceo-chat.sql","011-public-views.sql"]);
 const targetName=id=>id.replace(".","__");
 const contract=new Map(inventory.tables.map(t=>[t.schema+"."+t.name,t]));
 const stmt=(sql,args=[])=>({sql,args});

@@ -459,3 +459,5 @@ Thứ tự mới trước DL8: DL11A (Header một hàng, logo giữa 3+3 tab, t
 **DB02/DB05 — CMS/catalogue slice 09:** 11 bảng CMS, hình ảnh, PDF, reader settings/audit; chỉ schema và test offline. Tổng 70/84 bảng, 14 bảng còn lại, chưa bật production.
 
 **DB02 — 84/84 DDLs (01/12/2026):** thêm 14 bảng CEO Ads/OAuth/Push/Mail/Chat và FTS5 chat. Toàn bộ 84 bảng nghiệp vụ nay có script libSQL + chuẩn bị rehearsal, không chuyển 9 bảng Neon Auth. Chỉ hoàn tất phần DDL; **chưa** hoàn tất 23 views, API/Admin/CEO/Worker, hàm liên quan Neon Auth, đối soát dữ liệu/backup và remote import. Không merge/cutover/deploy.
+
+**DB02 — 23/23 view công khai:** thêm bản SQLite read-only cho các view P5/CMS/SEO/catalogue/home layout, có test chặn chưa duyệt/thu hồi/giá riêng; cần đối soát thời gian, JSON DTO, R2 và API trước khi phát hành. Không deploy.
