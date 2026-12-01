@@ -41,6 +41,11 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/pg_get_constraintdef/);
  assert.match(s,/pg_get_functiondef/);
  assert.match(s,/pg_get_triggerdef/);
+ assert.match(s,/WHERE t\.tgisinternal/);
+ assert.match(s,/t\.tgenabled/);
+ assert.match(s,/c\.relkind IN \('r','p','m','v','f','S','c'\)/);
+ assert.match(s,/cc\.relkind='c'/);
+ assert.match(s,/t\.typtype='c'/);
  assert.match(s,/pg_get_ruledef/);
  assert.match(s,/pg_policy/);
  assert.match(s,/pg_sequence/);
@@ -52,8 +57,9 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/IS DISTINCT FROM/);
  assert.match(s,/RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot/);
  const expected=s.slice(s.indexOf("), expected(schema_name,kind,object_count,definition_md5) AS ("));
- const manifest=[...expected.matchAll(/\('(fbmn_admin|fbmn_catalog|fbmn_catalog_private|fbmn_public|futurebook)','(column|constraint|custom_type|function|index|relation|sequence|rule|trigger|policy)',(\d+),'([0-9a-f]{32})'\)/g)];
- assert.equal(manifest.length,29);
+ const manifest=[...expected.matchAll(/\('(fbmn_admin|fbmn_catalog|fbmn_catalog_private|fbmn_public|futurebook)','(column|constraint|constraint_trigger|custom_type|function|index|relation|sequence|rule|trigger|policy)',(\d+),'([0-9a-f]{32})'\)/g)];
+ assert.equal(manifest.length,34);
+ assert.equal(manifest.filter(m=>m[2]==="constraint_trigger").length,5);
  assert.equal(new Set(manifest.map(m=>m[1])).size,5);
  assert.ok(manifest.some(m=>m[1]==="fbmn_catalog_private"&&m[2]==="constraint"&&Number(m[3])>400));
  assert.ok(!manifest.some(m=>m[1]==="public"));
