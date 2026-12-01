@@ -49,15 +49,16 @@ async function bodyJson(request){
  if(body.length>3000)return null;
  try{return JSON.parse(body)}catch{return null;}
 }
-export async function handleAppDownloadSettings({request,actor,db}){
+export async function handleAppDownloadSettings({request,actor,db,repository}){
  const url=new URL(request.url);
  if(url.pathname!=="/v1/admin/website/app-download")return fail(404,"not_found");
  if(url.search)return fail(400,"invalid_query");
  if(!["GET","POST"].includes(request.method))return fail(405,"method_not_allowed");
  if((actor?.role!=="owner"&&!actor?.permissions?.includes(request.method==="GET"?"admin.website.read":"admin.website.write"))||!actor?.subject)return fail(403,"owner_only");
- if(typeof db!=="function")return fail(503,"config_unavailable");
+ if(repository===undefined&&typeof db!=="function")return fail(503,"config_unavailable");
  try{
   if(request.method==="GET"){
+   if(repository!==undefined){const store=await repository();return good({settings:await store.get()});}
    const row=await db(async client=>(await client.query(READ)).rows[0]);
    return good({settings:fromRow(row)});
   }
@@ -67,6 +68,10 @@ export async function handleAppDownloadSettings({request,actor,db}){
   const {operation,...settings}=req;
   const candidate=operation==="reset"?{...DEFAULT_APP_DOWNLOAD,revision:req.revision}:settings;
   if(!validateAppDownload(candidate))return fail(400,"invalid_settings");
+  if(repository!==undefined){
+   const store=await repository();
+   return good({settings:await store.save({candidate,operation,subject:actor.subject})});
+  }
   const saved=await db(async client=>{
    await client.query("BEGIN");
    try{

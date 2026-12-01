@@ -5,6 +5,7 @@ import {createCredentialStore} from "./chatbot-credentials.mjs";
 import {deliverScheduledPush} from "./ceo-push-cron.mjs";
 import {saveChatTurn} from "./chat-history-service.mjs";
 import {runChat} from "./chatbot-runtime.mjs";
+import {tursoAppDownload} from "./turso-app-download.mjs";
 const adminWorker=createAdminStagingWorker({});
 
 export default {
@@ -25,5 +26,14 @@ export class ChatbotGateway extends WorkerEntrypoint {
    }finally{await client.end();}
   };
   return runChat({request,visitor,saveTurn:turn=>db(client=>saveChatTurn(client,turn)),secret:env.DIALOGFLOW_SERVICE_ACCOUNT_JSON,loadSecret:revision=>createCredentialStore(env.CHATBOT_CREDENTIALS_R2,env.CHATBOT_CREDENTIAL_KEY)?.read(revision),db:()=>db(async client=>(await client.query("SELECT config,revision FROM fbmn_catalog_private.website_chatbot_config WHERE singleton=true")).rows[0])});
+ }
+}
+
+// Only a named Cloudflare service binding can invoke this method. No HTTP route,
+// arbitrary SQL, credential forwarding or private/audit fields.
+export class AppDownloadGateway extends WorkerEntrypoint {
+ async getPublicAppDownload(){
+  const repository=await tursoAppDownload(this.env);
+  return repository.get();
  }
 }

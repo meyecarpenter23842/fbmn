@@ -203,7 +203,14 @@ export function createStagingWorker({createDbClient}) {
           getPublicContent:()=>readModel(env,m=>m.getPublicContent()),
           getPublicCms:()=>readModel(env,m=>m.getPublicCms()),
           getPublicHomeLayout:()=>readModel(env,m=>m.getPublicHomeLayout()),
-          getPublicAppDownload:()=>readModel(env,m=>m.getPublicAppDownload()),
+          getPublicAppDownload:()=>{
+            const mode=env.FBMN_APP_DOWNLOAD_DB??"neon";
+            if(mode==="neon")return readModel(env,m=>m.getPublicAppDownload());
+            if(mode!=="turso"||typeof env.APP_DOWNLOAD_GATEWAY?.getPublicAppDownload!=="function")
+              throw Error("app_download_unavailable");
+            // This read path uses private RPC, not a Turso write token or arbitrary SQL.
+            return env.APP_DOWNLOAD_GATEWAY.getPublicAppDownload();
+          },
           getPublicCategoryDisplay:()=>readModel(env,m=>m.getPublicCategoryDisplay()),
           getPublicSeoSettings:({contentSource})=>{
             if(contentSource==="cms"&&env.PUBLIC_CMS_ENABLED!=="true")
