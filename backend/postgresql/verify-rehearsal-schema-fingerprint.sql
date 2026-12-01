@@ -4,7 +4,9 @@
 -- Fingerprints include named relations, columns/defaults, unique/check/FK
 -- constraints, indexes, sequences, functions, view rules, triggers, RLS
 -- policies, internal constraint-trigger state and standalone composite types.
--- Routine owners are compared by role name (not OID), including SECURITY DEFINER.
+-- Routine, schema, relation (including view) and custom-type owners are compared
+-- by stable role name (not OID). Security-definer and default view access
+-- cannot silently change ownership during pg_restore.
 -- This detects count-preserving replacements and disabled FK enforcement.
 -- Not a substitute for data hashes, privilege verification or final fresh snapshot.
 -- Refresh baseline after any approved production schema change; NEVER silently accept drift.
@@ -20,13 +22,15 @@ BEGIN
  FOR d IN
 
 WITH ns AS (
- SELECT oid,nspname FROM pg_namespace
+ SELECT oid,nspname,nspowner FROM pg_namespace
  WHERE nspname IN ('fbmn_admin','fbmn_catalog','fbmn_catalog_private','fbmn_public','futurebook')
 ), objects AS (
  SELECT n.nspname::text AS schema_name,'relation'::text AS kind,c.relname::text AS obj,
- jsonb_build_object('kind',c.relkind,'persistence',c.relpersistence,'rls',c.relrowsecurity,'force_rls',c.relforcerowsecurity,'partition',c.relispartition,'reloptions',c.reloptions,'view',CASE WHEN c.relkind IN ('v','m') THEN pg_get_viewdef(c.oid,false) END,'partition_key',CASE WHEN c.relkind='p' THEN pg_get_partkeydef(c.oid) END,'partition_bound',CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound,c.oid) END)::text AS def
+ jsonb_build_object('kind',c.relkind,'owner',pg_get_userbyid(c.relowner),'persistence',c.relpersistence,'rls',c.relrowsecurity,'force_rls',c.relforcerowsecurity,'partition',c.relispartition,'reloptions',c.reloptions,'view',CASE WHEN c.relkind IN ('v','m') THEN pg_get_viewdef(c.oid,false) END,'partition_key',CASE WHEN c.relkind='p' THEN pg_get_partkeydef(c.oid) END,'partition_bound',CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound,c.oid) END)::text AS def
  FROM pg_class c JOIN ns n ON n.oid=c.relnamespace
  WHERE c.relkind IN ('r','p','m','v','f','S','c')
+ UNION ALL
+ SELECT n.nspname,'schema',n.nspname,jsonb_build_object('owner',pg_get_userbyid(n.nspowner))::text FROM ns n
  UNION ALL
  SELECT n.nspname,'column',c.relname||'.'||lpad(a.attnum::text,4,'0')||'.'||a.attname,
  jsonb_build_object('type',format_type(a.atttypid,a.atttypmod),'not_null',a.attnotnull,'identity',a.attidentity,'generated',a.attgenerated,'default',pg_get_expr(d.adbin,d.adrelid),'collation',CASE WHEN a.attcollation<>0 THEN (SELECT nn.nspname||'.'||co.collname FROM pg_collation co JOIN pg_namespace nn ON nn.oid=co.collnamespace WHERE co.oid=a.attcollation) END,'inhcount',a.attinhcount,'islocal',a.attislocal,'dimensions',a.attndims,'storage',a.attstorage,'compression',a.attcompression)::text
@@ -82,7 +86,7 @@ WITH ns AS (
  FROM pg_policy pol JOIN pg_class c ON c.oid=pol.polrelid JOIN ns n ON n.oid=c.relnamespace
  UNION ALL
  SELECT n.nspname,'custom_type',t.typname,
- jsonb_build_object('kind',t.typtype,'base',CASE WHEN t.typbasetype<>0 THEN format_type(t.typbasetype,t.typtypmod) END,'default',t.typdefault,'notnull',t.typnotnull,'enum_labels',(SELECT jsonb_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid),'range_subtype',(SELECT format_type(r.rngsubtype,NULL) FROM pg_range r WHERE r.rngtypid=t.oid))::text
+ jsonb_build_object('kind',t.typtype,'owner',pg_get_userbyid(t.typowner),'base',CASE WHEN t.typbasetype<>0 THEN format_type(t.typbasetype,t.typtypmod) END,'default',t.typdefault,'notnull',t.typnotnull,'enum_labels',(SELECT jsonb_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid),'range_subtype',(SELECT format_type(r.rngsubtype,NULL) FROM pg_range r WHERE r.rngtypid=t.oid))::text
  FROM pg_type t JOIN ns n ON n.oid=t.typnamespace WHERE t.typtype IN ('e','d','r','m') OR (t.typtype='c' AND EXISTS (SELECT 1 FROM pg_class cc WHERE cc.oid=t.typrelid AND cc.relkind='c'))
 ), actual AS (
  SELECT schema_name,kind,count(*)::int AS object_count,md5(string_agg(obj|| E'\t'||def,E'\n' ORDER BY obj)) AS definition_md5
@@ -92,37 +96,42 @@ WITH ns AS (
  ('fbmn_admin','column',32,'218809842fa2ffe0f80e33cfb00fd52c'),
  ('fbmn_admin','constraint',56,'fa554d4e3c93163989056ff6dee14ff9'),
  ('fbmn_admin','constraint_trigger',22,'c81c726ef0daf7c0006da1a0ce582f1d'),
- ('fbmn_admin','custom_type',1,'9cb5f93536a12707c0bf93edd83d317f'),
+ ('fbmn_admin','custom_type',1,'0db581f88c42da4a03eaf8ae391d7c18'),
  ('fbmn_admin','function',2,'625b662006165f35a2ee5c0484a64014'),
  ('fbmn_admin','index',12,'6e1f49d24bd54ee4b4dc4a1a55b91360'),
- ('fbmn_admin','relation',11,'b6c8fcd89e85090b47c45c574d416458'),
+ ('fbmn_admin','relation',11,'dcccda0932cc080107ff2ff286e0476c'),
+ ('fbmn_admin','schema',1,'fab843a7b1ac59eb1e678daadb0c3760'),
  ('fbmn_admin','sequence',3,'088d288e4a8b1b16cef0c3ffd1755516'),
  ('fbmn_catalog','column',70,'ddd1985cd7aef1dd3406d1fd5bb823d7'),
  ('fbmn_catalog','constraint',94,'46c89b916e9b0cefa005619b8c3dbe69'),
  ('fbmn_catalog','constraint_trigger',36,'7fd29d1f274d2fc1b8f45fb15ef8c5a1'),
  ('fbmn_catalog','function',1,'6793965a9f512466452f244f1f5ce1c3'),
  ('fbmn_catalog','index',22,'aed515aa59abca469f023c34895cc759'),
- ('fbmn_catalog','relation',12,'beeb7e08c9f34e75366e92a1f1895001'),
+ ('fbmn_catalog','relation',12,'3342549e35d6a7c087bd80ba4f7e6ae5'),
+ ('fbmn_catalog','schema',1,'c654a0a00edc6a61603a5c370e9f9cdb'),
  ('fbmn_catalog','sequence',3,'7fe5161c743ea7b201807aab7a779338'),
  ('fbmn_catalog_private','column',398,'80e933782912e1e8ea5010143644f486'),
  ('fbmn_catalog_private','constraint',597,'70d54f27f15db12e4a626e6ada5f3396'),
  ('fbmn_catalog_private','constraint_trigger',60,'9afdb7cf4167e2ea0bfa55dfd9310657'),
  ('fbmn_catalog_private','index',87,'eacb23d070ac0da7f28d53f7c71c8cf4'),
- ('fbmn_catalog_private','relation',60,'5e3a3871295fbeecf4126d0c5938513a'),
+ ('fbmn_catalog_private','relation',60,'ecf28b5a6872666d90be67ae86c33b44'),
+ ('fbmn_catalog_private','schema',1,'f358bacae5861ba0f226e3bb9a90281f'),
  ('fbmn_catalog_private','sequence',14,'b1f6c737b7155493d12bc886d1cf3d20'),
  ('fbmn_public','column',239,'7d21be1e01809b45d380f7a89ded7bfa'),
  ('fbmn_public','constraint',97,'69898a74ab605841bc4ea98fe1f20eb1'),
  ('fbmn_public','constraint_trigger',12,'2d2168ec190935749a8d92ed89ef8923'),
  ('fbmn_public','function',2,'33284c5210e2713261e0aba070709c90'),
  ('fbmn_public','index',15,'478c4d8dc14d021a944328c07ed82cea'),
- ('fbmn_public','relation',31,'0d09499810ca03c4efddce6f2275869a'),
+ ('fbmn_public','relation',31,'e837aa92d92d3c53a131f86678945db1'),
  ('fbmn_public','rule',23,'a42f3beb2788d74872e071b1624efa29'),
+ ('fbmn_public','schema',1,'ba41124123f8ce147f8541adffee9d7e'),
  ('futurebook','column',115,'b61514bb972993c52606cd8e96829eb1'),
  ('futurebook','constraint',160,'04d5264af2447cc168e64da4d1cea4be'),
  ('futurebook','constraint_trigger',62,'0f4b7443637c9ceb489bc861d33dc515'),
  ('futurebook','function',3,'db5d074c115a38d0e73de2327d9cebf8'),
  ('futurebook','index',35,'42b7407b1eb778c2d9ffad8d1c2ccf71'),
- ('futurebook','relation',13,'8c31140ef74b79b28c9a1f6aeb45b609')
+ ('futurebook','relation',13,'02c888b159d60c966d5dfa318526a2bf'),
+ ('futurebook','schema',1,'1e4da3f73b97b58af1d90d6e589bf7e9')
 )
 SELECT coalesce(e.schema_name,a.schema_name) AS schema_name,
        coalesce(e.kind,a.kind) AS kind,
@@ -138,7 +147,7 @@ WHERE e.object_count IS DISTINCT FROM a.object_count OR e.definition_md5 IS DIST
  IF mismatch_count>0 THEN
    RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot (% category mismatches)',mismatch_count;
  END IF;
- RAISE NOTICE 'Exact Neon schema fingerprint PASS (% manifest categories)',34;
+ RAISE NOTICE 'Exact Neon schema fingerprint PASS (% manifest categories)',39;
 END
 $fingerprint$;
 ROLLBACK;

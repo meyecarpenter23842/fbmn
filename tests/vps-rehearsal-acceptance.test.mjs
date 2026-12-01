@@ -60,8 +60,13 @@ test("exact Neon schema fingerprint detects count-preserving object drift",()=>{
  assert.match(s,/IS DISTINCT FROM/);
  assert.match(s,/RAISE EXCEPTION 'Rehearsal schema differs from exact Neon structural snapshot/);
  const expected=s.slice(s.indexOf("), expected(schema_name,kind,object_count,definition_md5) AS ("));
- const manifest=[...expected.matchAll(/\('(fbmn_admin|fbmn_catalog|fbmn_catalog_private|fbmn_public|futurebook)','(column|constraint|constraint_trigger|custom_type|function|index|relation|sequence|rule|trigger|policy)',(\d+),'([0-9a-f]{32})'\)/g)];
- assert.equal(manifest.length,34);
+ const manifest=[...expected.matchAll(/\('(fbmn_admin|fbmn_catalog|fbmn_catalog_private|fbmn_public|futurebook)','(column|constraint|constraint_trigger|custom_type|function|index|relation|schema|sequence|rule|trigger|policy)',(\d+),'([0-9a-f]{32})'\)/g)];
+ assert.equal(manifest.length,39);
+ assert.equal(manifest.filter(m=>m[2]==="schema").length,5);
+ // View ownership changes effective read permissions even when counts match.
+ assert.match(s,/'kind',c\.relkind,'owner',pg_get_userbyid\(c\.relowner\)/);
+ assert.match(s,/'schema',n\.nspname,jsonb_build_object\('owner',pg_get_userbyid\(n\.nspowner\)\)/);
+ assert.match(s,/'kind',t\.typtype,'owner',pg_get_userbyid\(t\.typowner\)/);
  assert.equal(manifest.filter(m=>m[2]==="constraint_trigger").length,5);
  assert.equal(new Set(manifest.map(m=>m[1])).size,5);
  assert.ok(manifest.some(m=>m[1]==="fbmn_catalog_private"&&m[2]==="constraint"&&Number(m[3])>400));
