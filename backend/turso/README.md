@@ -94,3 +94,7 @@ Explicit `seo-repository.mjs` preserves Admin request validation, pagination, re
 ## DB02/DB03 — Futurebook business slice 06
 
 `migrations/006-futurebook.sql` ports 13 Futurebook customer, category, SKU, barcode, source-document, NET/quote pricing, customer price-list and Auth-subject access tables. Numeric(14,2) VND amounts remain canonical fixed-decimal TEXT, not floating-point. Protects FK/UNIQUE, reviewer and provenance checks, and partial unique approved-price indexes. No Neon Auth records are copied. The two staging approval/activation PostgreSQL functions still require safe application-layer ports; remaining work includes exact timestamp/date/collation parity, writer routes, backup and remote rehearsal. Current reviewed DDL/import rehearsal: 46/84 tables, 38 remaining; no production changes.
+
+## DB02/DB04 — private pricebooks slice 07
+
+`migrations/007-private-pricing.sql` ports 7 private managed-price and pricebook/evidence/audit tables. VND amounts stay signed 64-bit INTEGER (including values above JS safe integer); source VAT numeric(5,4) remains decimal TEXT. Date-effective prices, customer-scoped dealer contracts, per-SKU/date uniqueness, source document, approval states and dealer/public channel constraints have schema-level guards. Reviewed 53/84 DDLs (31 remain). No public read access or price cutover; published/approved visibility and runtime date-time/writer parity remain separate gates.
