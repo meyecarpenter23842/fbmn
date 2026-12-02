@@ -26,7 +26,8 @@ test("source and target use the same read-only 104-object manifest and never sel
  assert.match(s,/current_database\(\) NOT IN \('neondb','fbmn_live','fbmn_live_cutover_candidate'\)/);
  assert.match(s,/Unexpected business object inventory/);
  assert.match(s,/c\.relkind IN \('p','m','f'\) OR c\.relispartition/);
- assert.match(s,/to_jsonb\(t\)::text/);
+ assert.match(s,/ROW\(t\.\*\)::text/);
+ assert.doesNotMatch(s,/to_jsonb\(t\)/);
  assert.match(s,/string_agg\(row_hash,'' ORDER BY row_hash COLLATE "C"\)/);
  assert.match(s,/jsonb_build_array\(last_value,is_called\)/);
  assert.match(s,/FROM ONLY %I\.%I AS t/);

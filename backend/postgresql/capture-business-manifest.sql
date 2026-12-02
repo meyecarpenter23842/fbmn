@@ -1,6 +1,7 @@
 \set ON_ERROR_STOP on
 -- Read-only business data fingerprint; never read Auth rows or expose row contents.
 -- Run with psql -X -qAt -F '|' on the verified source or local candidate.
+-- Composite record text preserves typed values, including nondefault array bounds.
 -- Object hashes include duplicate rows, and sequence last_value/is_called.
 -- Sequence state is non-MVCC: a manifest is final only under a verified writer fence.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -54,7 +55,7 @@ WITH inventory AS (
  CASE WHEN relkind='r' THEN format($table$
  SELECT %L::text AS schema_name,'T'::text AS kind,%L::text AS object_name,count(*)::bigint AS row_count,
  encode(sha256(convert_to(COALESCE(string_agg(row_hash,'' ORDER BY row_hash COLLATE "C"),''),'UTF8')),'hex') AS digest
- FROM (SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS row_hash FROM ONLY %I.%I AS t) h
+ FROM (SELECT encode(sha256(convert_to(ROW(t.*)::text,'UTF8')),'hex') AS row_hash FROM ONLY %I.%I AS t) h
  $table$,schema_name,object_name,schema_name,object_name)
  ELSE format($seq$
  SELECT %L::text AS schema_name,'S'::text AS kind,%L::text AS object_name,1::bigint AS row_count,

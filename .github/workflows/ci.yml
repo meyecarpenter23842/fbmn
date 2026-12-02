@@ -417,8 +417,20 @@ jobs:
           test "$(grep '^SCHEMA|fbmn_admin|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_admin|' "$after_manifest")"
           test "$(grep '^SCHEMA|fbmn_catalog|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_catalog|' "$after_manifest")"
           test "$(grep '^SCHEMA|futurebook|' "$before_manifest")" = "$(grep '^SCHEMA|futurebook|' "$after_manifest")"
+          # PostgreSQL arrays with identical elements but different lower bounds
+          # must not compare equal. Composite output also keeps NULL distinct
+          # from empty string and quotes delimiters in text values.
+          manifest_psql -c "ALTER TABLE fbmn_admin.t1 ADD COLUMN ordering text[]; UPDATE fbmn_admin.t1 SET ordering = ARRAY['a','b']"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$before_manifest"
+          manifest_psql -c "UPDATE fbmn_admin.t1 SET ordering = '[0:1]={a,b}'::text[]"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          test "$(grep '^SCHEMA|fbmn_admin|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_admin|' "$after_manifest")"
+          test "$(grep '^SCHEMA|futurebook|' "$before_manifest")" = "$(grep '^SCHEMA|futurebook|' "$after_manifest")"
+          manifest_psql -c "UPDATE fbmn_admin.t1 SET ordering = ARRAY['a','b']"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          cmp -s "$before_manifest" "$after_manifest"
           rm -f "$before_manifest" "$after_manifest"
-          echo 'Live business manifest runtime tests PASS (104 objects; row multiset and sequence drift)'
+          echo 'Live business manifest runtime tests PASS (104 objects; row multiset, sequence drift, array bounds)'
       - name: Build Next.js
         run: npm run build
         env:
