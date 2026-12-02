@@ -5,6 +5,7 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {CEO_DB_OPERATIONS,operationById,operationBySql,validOperationParams,serializeOperationResult} from "../apps/ceo/gateway/lib/ceo-db-catalog.mjs";
 import {ceoDbMode,createRehearsalCeoDb,rehearsalCeoSessionRequest} from "../apps/ceo/gateway/lib/ceo-db-transport.mjs";
+import {CEO_ALERTS_SNAPSHOT_SQL,formatAlertsSnapshot} from "../apps/ceo/gateway/lib/ceo-alerts-snapshot.mjs";
 import {createCeoRehearsalWorker} from "../backend/admin-api/ceo-db-rehearsal-handler.mjs";
 const token="a".repeat(64);
 const env={VERCEL_ENV:"preview",FBMN_CEO_DB_TRANSPORT:"hyperdrive-rehearsal",
@@ -19,8 +20,8 @@ test("CEO rehearsal mode is explicit, isolated from production and provider muta
    {FBMN_CEO_ADS_MUTATIONS_ENABLED:"1"},{RESEND_API_KEY:"fixture"},{FBMN_CEO_DB_TRANSPORT:"bad"}])
   assert.equal(ceoDbMode({...env,...overrides}),null);
 });
-test("catalog exposes exactly 49 named operations and denies arbitrary SQL, malformed params and transactions",()=>{
- assert.equal(CEO_DB_OPERATIONS.length,49);
+test("catalog exposes exactly 50 named operations and denies arbitrary SQL, malformed params and transactions",()=>{
+ assert.equal(CEO_DB_OPERATIONS.length,50);
  for(const id of CEO_DB_OPERATIONS){
   const op=operationById(id);assert.equal(operationBySql(op.sql),op);
   assert.match(op.remoteSql,/fbmn_/);assert.doesNotMatch(op.remoteSql,/neon_auth|pg_catalog|pg_advisory|;/);
@@ -86,7 +87,7 @@ test("worker preserves reviewed projections and atomic individual writes on rehe
 });
 test("all current CEO server database call sites are accounted for; no new raw-SQL route unnoticed",()=>{
  const root=fileURLToPath(new URL("../apps/ceo/gateway/",import.meta.url));
- const expected={"lib/ceo-ads-store.ts":18,"lib/ceo-gsc-store.ts":4,"lib/ceo-mail-index.ts":5,"app/api/ceo/[section]/route.ts":1,"app/api/ceo/reads/route.ts":2,"app/api/ceo/push/subscription/route.ts":2,"app/api/ceo/push/test/route.ts":1,"app/api/ceo/mail/webhook/route.ts":1,"app/api/ceo/alerts/route.ts":5,"app/api/ceo/push/dispatch/route.ts":12};
+ const expected={"lib/ceo-ads-store.ts":18,"lib/ceo-gsc-store.ts":4,"lib/ceo-mail-index.ts":5,"app/api/ceo/[section]/route.ts":1,"app/api/ceo/reads/route.ts":2,"app/api/ceo/push/subscription/route.ts":2,"app/api/ceo/push/test/route.ts":1,"app/api/ceo/mail/webhook/route.ts":1,"app/api/ceo/alerts/route.ts":6,"app/api/ceo/push/dispatch/route.ts":12};
  function walk(dir){return readdirSync(join(root,dir),{withFileTypes:true}).flatMap(e=>
   e.isDirectory()?walk(join(dir,e.name)):[join(dir,e.name)]);}
  const actual={};
@@ -120,4 +121,51 @@ test("rehearsal rejects inherited provider credentials and endpoints before Owne
   assert.throws(()=>createRehearsalCeoDb(contaminated),/push_not_configured/);
   assert.equal(ceoDbMode({...contaminated,FBMN_CEO_DB_TRANSPORT:"neon"}),"neon");
  }
+});
+
+test("rehearsal alert snapshot uses one fixed RPC and preserves full counts and bounded IDs",async()=>{
+ const row={chat_count:"205",chat_ids:Array.from({length:200},(_,i)=>"chat-"+i),
+  mail_count:"1",mail_ids:["mail-1"],contact:"2",outsourcing:"3",delayed_push:"4"};
+ const op=operationById("alerts.snapshot");
+ assert.equal(operationBySql(CEO_ALERTS_SNAPSHOT_SQL),op);
+ assert.equal(op.params,1);assert.equal((op.remoteSql.match(/LIMIT 200/g)||[]).length,2);
+ assert.match(op.remoteSql,/count\(\*\) OVER\(\)/);
+ let calls=0;
+ const db=createRehearsalCeoDb(env,async(_url,opts)=>{
+  calls++;
+  assert.deepEqual(JSON.parse(opts.body),{operation:"alerts.snapshot",params:["owner-fixture"]});
+  return Response.json({ok:true,target:"rehearsal",operation:"alerts.snapshot",result:serializeOperationResult(op,{rows:[{...row,private:"never"}],rowCount:1})});
+ });
+ const result=await db.query(CEO_ALERTS_SNAPSHOT_SQL,["owner-fixture"]);
+ assert.equal(calls,1);assert.equal(result.rows[0].private,undefined);
+ assert.deepEqual(formatAlertsSnapshot(result.rows[0]),{
+  chat:{count:205,ids:row.chat_ids},mail:{count:1,ids:["mail-1"]},contact:2,outsourcing:3,delayedPush:4,total:211});
+ assert.deepEqual(formatAlertsSnapshot({chat_count:"0",chat_ids:[],mail_count:"0",mail_ids:[],contact:"0",outsourcing:"0",delayed_push:"0"}),
+  {chat:{count:0,ids:[]},mail:{count:0,ids:[]},contact:0,outsourcing:0,delayedPush:0,total:0});
+ for(const patch of [{chat_count:"NaN"},{chat_count:"199"},{chat_ids:[]},{mail_ids:[null]},{contact:"-1"},{delayed_push:"9007199254740992"}])
+  assert.throws(()=>formatAlertsSnapshot({...row,...patch}));
+ const route=readFileSync(new URL("../apps/ceo/gateway/app/api/ceo/alerts/route.ts",import.meta.url),"utf8");
+ assert.ok(route.indexOf('if(ceoDbMode()==="hyperdrive-rehearsal")')<route.indexOf("await refreshMailIndexIfDue()"));
+ assert.match(route,/db\.query\(CEO_ALERTS_SNAPSHOT_SQL,\[owner\.subject\]\)/);
+});
+test("snapshot Worker makes a single business query after identity guard and projects only reviewed fields",async()=>{
+ const op=operationById("alerts.snapshot");
+ const row={chat_count:"0",chat_ids:[],mail_count:"0",mail_ids:[],contact:"0",outsourcing:"0",delayed_push:"0"};
+ const calls=[];
+ const worker=createCeoRehearsalWorker({createClient:()=>({
+  async connect(){calls.push("connect");},async end(){calls.push("end");},
+  async query(sql,args){
+   calls.push(sql);
+   if(sql.startsWith("SELECT current_user"))return {rows:[{role:"fbmn_ceo_push_login",login:"fbmn_ceo_push_login",db:"fbmn_rehearsal"}]};
+   if(sql===op.remoteSql){assert.deepEqual(args,["owner-fixture"]);return {rows:[{...row,extra:"never"}],rowCount:1};}
+   if(sql==="BEGIN"||sql==="COMMIT"||sql==="ROLLBACK"||sql.startsWith("SET LOCAL"))return {rows:[],rowCount:null};
+   throw Error("Unexpected query");
+  }
+ })});
+ const response=await worker.fetch(req({operation:op.id,params:["owner-fixture"]}),workerEnv);
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).result,{rows:[row],rowCount:1});
+ assert.equal(calls.filter(x=>x===op.remoteSql).length,1);
+ assert.ok(calls.findIndex(x=>x.startsWith("SELECT current_user"))<calls.indexOf(op.remoteSql));
+ assert.ok(calls.includes("COMMIT"));
 });

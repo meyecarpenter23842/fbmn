@@ -2,6 +2,8 @@ import {MAIL_UNREAD_SQL,MAIL_READABLE_SQL} from "@/lib/ceo-mail-unread.mjs";
 import {refreshMailIndexIfDue} from "@/lib/ceo-mail-index";
 import {requireOwner} from "@/lib/owner-gate";
 import {withPushDb} from "@/lib/ceo-push-db";
+import {ceoDbMode} from "@/lib/ceo-db-transport.mjs";
+import {CEO_ALERTS_SNAPSHOT_SQL,formatAlertsSnapshot} from "@/lib/ceo-alerts-snapshot.mjs";
 import {validRef,allowedOrigin} from "@/lib/ceo-push-policy.mjs";
 export const runtime="nodejs";export const dynamic="force-dynamic";
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"};
@@ -10,6 +12,15 @@ export async function GET(request:Request){
  const owner=await requireOwner(request);
  if(owner.status!==200||!owner.subject)return fail("owner_required",owner.status);
  try{
+  // Rehearsal forbids Resend credentials. Do not claim a mail scan lease
+  // that cannot run, and read all four alert groups in one guarded operation.
+  if(ceoDbMode()==="hyperdrive-rehearsal"){
+   return await withPushDb(async db=>{
+    const result=await db.query(CEO_ALERTS_SNAPSHOT_SQL,[owner.subject]);
+    if(result.rows.length!==1)throw Error("Invalid alert snapshot");
+    return Response.json({data:formatAlertsSnapshot(result.rows[0])},{headers});
+   });
+  }
   // Provider reconciliation is throttled globally. A temporary provider error
   // must not erase verified webhook events or stop the Owner's badges.
   await refreshMailIndexIfDue().catch(()=>{});

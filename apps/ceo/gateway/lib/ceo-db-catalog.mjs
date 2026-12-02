@@ -2,7 +2,12 @@
  * Transport exposes names, never arbitrary SQL or SQL text. Legacy Neon is unchanged.
  * Every remote SQL statement is exactly reviewed; keep source parity tests up to date.
  */
+import {CEO_ALERTS_SNAPSHOT_SQL} from "./ceo-alerts-snapshot.mjs";
 const definitions = [
+  {
+    id:"alerts.snapshot",sql:CEO_ALERTS_SNAPSHOT_SQL,remoteSql:CEO_ALERTS_SNAPSHOT_SQL,
+    params:1,fields:["chat_count","chat_ids","mail_count","mail_ids","contact","outsourcing","delayed_push"]
+  },
   {
     "id": "ads.connection.read",
     "sql": "SELECT * FROM fbmn_catalog_private.ceo_ads_connections WHERE owner_subject=$1",
