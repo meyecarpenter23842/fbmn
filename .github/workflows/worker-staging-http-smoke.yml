@@ -3,10 +3,10 @@ name: Staging Worker live HTTP smoke
 on:
   pull_request:
     branches: [main]
-    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml]
+    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml, scripts/check-cutover-seo-live.py]
   push:
     branches: [main]
-    paths: [backend/public-api/**]
+    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml, scripts/check-cutover-seo-live.py]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ jobs:
   smoke:
     name: Public API staging read-only live probe
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - name: Verify public endpoints without secrets
         shell: bash
@@ -43,3 +43,10 @@ jobs:
           check 404 GET /v1/private/customers
           check 405 POST /v1/public/content
           check 204 OPTIONS /v1/public/categories https://fbmn-web.vercel.app
+
+      - name: Checkout read-only SEO acceptance probe
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify live SEO API and product metadata without secrets
+        run: python3 scripts/check-cutover-seo-live.py
