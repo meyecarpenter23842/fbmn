@@ -205,15 +205,17 @@ jobs:
             docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal \
               -v neon_auth_host=ep-ci-fixture.region.neon.tech -v neon_auth_branch_id=br-ci-fixture "$@"
           }
+          # Use psql -f so the bootstrap's relative include resolves inside the container.
+          docker cp backend/postgresql "$name:/tmp/fbmn-pg-sql"
           # Reject pre-existing owner membership even before the bridge exists.
           auth_psql -c "CREATE ROLE ci_auth_login LOGIN NOINHERIT"
           auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
-          if auth_psql < backend/postgresql/rehearsal-neon-auth-bridge.sql > "$output" 2>&1; then
+          if auth_psql -f /tmp/fbmn-pg-sql/rehearsal-neon-auth-bridge.sql > "$output" 2>&1; then
             echo 'ERROR: unsafe Auth owner membership accepted at creation'; exit 1
           fi
           grep -Fq 'Unexpected login role with Auth FDW owner membership' "$output"
           auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
-          auth_psql < backend/postgresql/rehearsal-neon-auth-bridge.sql
+          auth_psql -f /tmp/fbmn-pg-sql/rehearsal-neon-auth-bridge.sql
           auth_psql -c "CREATE USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (user 'fbmn_vps_auth_reader', password 'ci-placeholder-not-a-secret')"
           # Positive local guard only: do not attempt a remote connection.
           { sed '/^SET LOCAL ROLE neondb_owner;/,$d' backend/postgresql/verify-rehearsal-neon-auth.sql; echo 'ROLLBACK;'; } | auth_psql > "$output" 2>&1
@@ -228,6 +230,49 @@ jobs:
               echo 'ERROR: unsafe FDW passed local guard'; exit 1
             fi
           }
+          # Default PUBLIC EXECUTE on the five extension helpers must be removed
+          # on bootstrap and on an already-provisioned rehearsal DB.
+          test "$(auth_psql -qAt -c "SELECT count(*) FROM pg_proc p JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e' JOIN pg_extension e ON e.oid=d.refobjid WHERE e.extname='postgres_fdw' AND has_function_privilege('ci_auth_login',p.oid,'EXECUTE')")" = 0
+          auth_psql -c 'GRANT EXECUTE ON FUNCTION public.postgres_fdw_disconnect_all() TO PUBLIC'
+          reject_auth 'Unexpected postgres_fdw routine grants'
+          auth_psql -c 'GRANT EXECUTE ON FUNCTION public.postgres_fdw_disconnect_all() TO ci_auth_login'
+          if auth_psql -f /tmp/fbmn-pg-sql/harden-rehearsal-fdw-acl.sql > "$output" 2>&1; then
+            echo 'ERROR: unexpected explicit grant silently revoked'; exit 1
+          fi
+          grep -Fq 'Unexpected explicit postgres_fdw routine grants' "$output"
+          test "$(auth_psql -qAt -c "SELECT has_function_privilege('ci_auth_login','public.postgres_fdw_disconnect_all()','EXECUTE')")" = t
+          auth_psql -c 'REVOKE EXECUTE ON FUNCTION public.postgres_fdw_disconnect_all() FROM ci_auth_login'
+          auth_psql -f /tmp/fbmn-pg-sql/harden-rehearsal-fdw-acl.sql
+          auth_psql -f /tmp/fbmn-pg-sql/harden-rehearsal-fdw-acl.sql
+          test "$(auth_psql -qAt -c "SELECT has_function_privilege('ci_auth_login','public.postgres_fdw_disconnect_all()','EXECUTE')")" = f
+          # Actual foreign SELECT as the non-superuser mapping owner, over a
+          # local Unix socket with SCRAM in this disposable network-none DB.
+          # No password_required override and no connection to Neon.
+          auth_psql <<'SQL'
+          CREATE ROLE ci_fdw_source_reader LOGIN PASSWORD 'ci-fixture-only-not-a-secret';
+          CREATE SCHEMA ci_fdw_source;
+          CREATE TABLE ci_fdw_source.identity_fixture(id integer);
+          INSERT INTO ci_fdw_source.identity_fixture VALUES (1);
+          GRANT USAGE ON SCHEMA ci_fdw_source TO ci_fdw_source_reader;
+          GRANT SELECT ON ci_fdw_source.identity_fixture TO ci_fdw_source_reader;
+          CREATE SCHEMA ci_fdw_local AUTHORIZATION neondb_owner;
+          CREATE SERVER ci_fdw_loopback FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '/var/run/postgresql',dbname 'fbmn_rehearsal',port '5432',updatable 'false');
+          GRANT USAGE ON FOREIGN SERVER ci_fdw_loopback TO neondb_owner;
+          CREATE USER MAPPING FOR neondb_owner SERVER ci_fdw_loopback OPTIONS (user 'ci_fdw_source_reader',password 'ci-fixture-only-not-a-secret');
+          CREATE FOREIGN TABLE ci_fdw_local.identity_fixture(id integer) SERVER ci_fdw_loopback OPTIONS (schema_name 'ci_fdw_source',table_name 'identity_fixture');
+          ALTER FOREIGN TABLE ci_fdw_local.identity_fixture OWNER TO neondb_owner;
+          SQL
+          docker exec -u postgres "$name" sh -c 'set -e; f="$PGDATA/pg_hba.conf"; { printf "%s\n" "local fbmn_rehearsal ci_fdw_source_reader scram-sha-256"; cat "$f"; } > "$f.tmp"; mv "$f.tmp" "$f"'
+          auth_psql -c 'SELECT pg_reload_conf()'
+          sleep 1
+          test "$(auth_psql -qAt -c "SET ROLE neondb_owner; SELECT count(*) FROM ci_fdw_local.identity_fixture")" = 1
+          auth_psql <<'SQL'
+          DROP SCHEMA ci_fdw_local CASCADE;
+          DROP SERVER ci_fdw_loopback CASCADE;
+          DROP SCHEMA ci_fdw_source CASCADE;
+          DROP ROLE ci_fdw_source_reader;
+          SQL
+          echo 'FDW exact helper ACL hardening and non-superuser foreign SELECT runtime PASS (local socket only)'
           # SET-only direct and transitive membership are not captured by NOLOGIN
           # or by checking just effective inherited table privileges.
           auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT FALSE, SET TRUE"

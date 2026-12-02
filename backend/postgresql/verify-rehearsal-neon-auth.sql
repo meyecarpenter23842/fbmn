@@ -49,6 +49,17 @@ BEGIN
         OR pg_has_role(r.oid,v_owner_oid,'MEMBER'))) THEN
     RAISE EXCEPTION 'Unexpected login role with Auth FDW owner membership';
   END IF;
+  -- PUBLIC execution on local extension helpers is not part of the source CEO
+  -- ACL. Reject all explicit non-owner routine ACLs before making remote reads.
+  IF EXISTS(SELECT 1 FROM pg_extension e
+      JOIN pg_depend d ON d.refclassid='pg_extension'::regclass AND d.refobjid=e.oid
+        AND d.classid='pg_proc'::regclass AND d.deptype='e'
+      JOIN pg_proc p ON p.oid=d.objid
+      CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      WHERE e.extname='postgres_fdw' AND (p.proowner<>(SELECT oid FROM pg_roles WHERE rolname='postgres')
+        OR a.grantee<>p.proowner)) THEN
+    RAISE EXCEPTION 'Unexpected postgres_fdw routine grants';
+  END IF;
   SELECT s.oid INTO v_server_oid
     FROM pg_foreign_server s JOIN pg_foreign_data_wrapper w ON w.oid=s.srvfdw
     WHERE s.srvname='fbmn_neon_auth' AND w.fdwname='postgres_fdw'

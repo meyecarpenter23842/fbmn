@@ -50,7 +50,10 @@ BEGIN
   END IF;
 END
 $guard$;
-CREATE EXTENSION IF NOT EXISTS postgres_fdw;
+CREATE EXTENSION IF NOT EXISTS postgres_fdw WITH SCHEMA public;
+-- Extension helper functions are installed with default PUBLIC EXECUTE.
+-- Reuse the atomic, exact extension-member hardening step on every restore.
+\ir harden-rehearsal-fdw-acl.sql
 CREATE SCHEMA neon_auth AUTHORIZATION neondb_owner;
 REVOKE ALL ON SCHEMA neon_auth FROM PUBLIC;
 CREATE SERVER fbmn_neon_auth FOREIGN DATA WRAPPER postgres_fdw OPTIONS (

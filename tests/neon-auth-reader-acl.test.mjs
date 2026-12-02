@@ -84,3 +84,28 @@ test('Auth FDW rejects direct/transitive SET and inherited owner membership and 
   assert.ok(verify.indexOf(message)>0 && verify.indexOf(message)<verify.indexOf('SET LOCAL ROLE neondb_owner;'),message);
  }
 });
+
+test('Rehearsal FDW helper ACL is hardened at bootstrap and checked before remote reads',()=>{
+ const harden=readFileSync(new URL('../backend/postgresql/harden-rehearsal-fdw-acl.sql',import.meta.url),'utf8');
+ const bridge=readFileSync(new URL('../backend/postgresql/rehearsal-neon-auth-bridge.sql',import.meta.url),'utf8');
+ const verify=readFileSync(new URL('../backend/postgresql/verify-rehearsal-neon-auth.sql',import.meta.url),'utf8');
+ assert.match(harden,/\\set ON_ERROR_STOP on/);
+ assert.match(harden,/current_database\(\)<>'fbmn_rehearsal'/);
+ assert.match(harden,/session_user<>'postgres'/);
+ assert.match(harden,/inet_client_addr\(\) IS NOT NULL/);
+ assert.match(harden,/current_setting\('server_version_num'\)::int<>180007/);
+ for(const signature of ['postgres_fdw_handler()','postgres_fdw_validator(text[],oid)','postgres_fdw_disconnect(text)','postgres_fdw_disconnect_all()','postgres_fdw_get_connections(boolean)']) {
+  assert.ok(harden.includes("to_regprocedure('public."+signature+"')"));
+  assert.ok(harden.includes('public.'+signature));
+ }
+ assert.match(harden,/v_actual IS DISTINCT FROM ARRAY\(SELECT unnest\(v_expected\) ORDER BY 1\)/);
+ assert.match(harden,/d\.deptype='e'/);
+ assert.match(harden,/a\.grantee NOT IN \(0,v_owner\)/);
+ assert.match(harden,/REVOKE EXECUTE ON FUNCTION[\s\S]+?FROM PUBLIC;/);
+ assert.match(harden,/a\.grantee<>v_owner/);
+ assert.doesNotMatch(harden,/^\s*(?:COMMIT|CREATE USER MAPPING|ALTER SERVER|GRANT |DROP )/mi);
+ assert.ok(bridge.indexOf("CREATE EXTENSION IF NOT EXISTS postgres_fdw WITH SCHEMA public;")<bridge.indexOf("\\ir harden-rehearsal-fdw-acl.sql"));
+ assert.ok(bridge.indexOf("\\ir harden-rehearsal-fdw-acl.sql")<bridge.indexOf("CREATE SERVER"));
+ assert.match(verify,/Unexpected postgres_fdw routine grants/);
+ assert.ok(verify.indexOf("Unexpected postgres_fdw routine grants")<verify.indexOf("SET LOCAL ROLE neondb_owner;"));
+});
