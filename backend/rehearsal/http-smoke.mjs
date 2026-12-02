@@ -1,12 +1,13 @@
 // Rehearsal ONLY. Reuse the application handlers; return aggregate evidence,
 // never business rows, credentials, staff identities or raw driver errors.
 import {timingSafeEqual} from "node:crypto";
+import {PERMISSION_KEYS} from "../admin-api/user-permissions.mjs";
 const TOKEN=/^[0-9a-f]{64}$/;
 const HEADERS={"Content-Type":"application/json; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"};
 const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:HEADERS});
 const fail=(status,code)=>reply(status,{ok:false,target:"rehearsal",code});
 const TARGETS=Object.freeze({
- admin:{role:"fbmn_admin_http_staging",paths:new Set(["/v1/admin/session","/v1/admin/users","/v1/admin/channels","/v1/admin/pricing-capability"])},
+ admin:{role:"fbmn_admin_http_staging",paths:new Set(["/v1/admin/session","/v1/admin/ceo-session","/v1/admin/users","/v1/admin/channels","/v1/admin/pricing-capability"])},
  public:{role:"fbmn_p5_public_login",paths:new Set(["/v1/public/catalog","/v1/public/cms"])}
 });
 const AUDIT="INSERT INTO fbmn_admin.audit_events (auth_subject, action, outcome) VALUES ($1, $2, $3)";
@@ -22,6 +23,14 @@ function summarize(path,body){
  case "/v1/admin/session":
   if(!["viewer","editor","publisher","pricing","admin","ceo","owner"].includes(d?.role)||typeof d.adminAccess!=="boolean")throw Error("Invalid session");
   return {role:d.role,channels:count(d.channels),permissions:count(d.permissions),adminAccess:d.adminAccess};
+ case "/v1/admin/ceo-session":
+  // Separate protected server-to-server contract for the CEO Gateway.
+  // Do not promote a count to permissions or return identity/business rows.
+  if(!["viewer","editor","publisher","pricing","admin","ceo","owner"].includes(d?.role)||
+     !Array.isArray(d.permissions)||d.permissions.length>PERMISSION_KEYS.size||
+     d.permissions.some(p=>typeof p!=="string"||!PERMISSION_KEYS.has(p))||
+     new Set(d.permissions).size!==d.permissions.length)throw Error("Invalid CEO session");
+  return {role:d.role,permissions:d.permissions};
  case "/v1/admin/users":return {staff:count(d?.users)};
  case "/v1/admin/channels":return {channels:count(d)};
  case "/v1/admin/pricing-capability":
@@ -104,13 +113,17 @@ export function createRehearsalHttpWorker({target,createClient,createApplication
    for(const key of ["Authorization","CF-Connecting-IP"]){
     const value=request.headers.get(key);if(value!==null)headers.set(key,value);
    }
-   const response=await app.fetch(new Request(request.url,{method:"GET",headers}),applicationEnv(target,env));
+   const applicationUrl=new URL(request.url);
+   if(target==="admin"&&url.pathname==="/v1/admin/ceo-session")applicationUrl.pathname="/v1/admin/session";
+   const response=await app.fetch(new Request(applicationUrl,{method:"GET",headers}),applicationEnv(target,env));
    if(failed||response.status===200&&(checked===0||checked!==completed))return fail(503,"db_check_failed");
    if(response.status!==200){
     const status=[400,401,403,404,405,429,503].includes(response.status)?response.status:503;
     return fail(status,"application_rejected");
    }
    const summary=summarize(url.pathname,await response.json());
+   if(target==="admin"&&url.pathname==="/v1/admin/ceo-session")
+    return reply(200,{ok:true,target:"rehearsal",application:target,route:url.pathname,data:summary});
    return reply(200,{ok:true,target:"rehearsal",application:target,route:url.pathname,summary});
   }catch{return fail(503,"rehearsal_unavailable");}
  }};

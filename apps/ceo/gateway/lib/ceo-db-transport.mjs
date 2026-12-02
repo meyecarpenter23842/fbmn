@@ -14,14 +14,27 @@ export function ceoDbMode(env=process.env){
  // The production Gateway must never point at rehearsal. No live push/webhook,
  // OAuth completion or Ads mutation credentials in the rehearsal environment.
  if(!["preview","development"].includes(env.VERCEL_ENV)||
-    !exactOrigin(env.FBMN_ADMIN_API_BASE_URL,/^fbmn-admin-api-rehearsal\.[a-z0-9-]+\.workers\.dev$/)||
+    !exactOrigin(env.FBMN_ADMIN_API_BASE_URL,/^fbmn-admin-http-rehearsal\.[a-z0-9-]+\.workers\.dev$/)||
     !exactOrigin(env.FBMN_CEO_DB_OPS_URL,/^fbmn-ceo-db-rehearsal\.[a-z0-9-]+\.workers\.dev$/)||
     !TOKEN.test(env.FBMN_CEO_DB_OPS_TOKEN||"")||
+    !TOKEN.test(env.FBMN_CEO_ADMIN_REHEARSAL_TOKEN||"")||
+    env.FBMN_CEO_DB_OPS_TOKEN===env.FBMN_CEO_ADMIN_REHEARSAL_TOKEN||
+    new URL(env.FBMN_ADMIN_API_BASE_URL).hostname.split(".").slice(1).join(".")!==
+      new URL(env.FBMN_CEO_DB_OPS_URL).hostname.split(".").slice(1).join(".")||
     env.FBMN_CEO_ADS_MUTATIONS_ENABLED==="1"||
-    ["CRON_SECRET","RESEND_WEBHOOK_SECRET","RESEND_API_KEY","FBMN_CEO_VAPID_PRIVATE_KEY",
+    ["FBMN_CEO_PUSH_DATABASE_URL","CRON_SECRET","RESEND_WEBHOOK_SECRET","RESEND_API_KEY","FBMN_CEO_VAPID_PRIVATE_KEY",
      "FBMN_CEO_GSC_OAUTH_CLIENT_SECRET","FBMN_CEO_ADS_OAUTH_CLIENT_SECRET"].some(k=>env[k]))
    return null;
  return mode;
+}
+// The rehearsal secret is sent only server-to-server, only to the exact
+// isolated Admin Worker. The real Neon JWT remains mandatory.
+export function rehearsalCeoSessionRequest(jwt,env=process.env){
+ if(ceoDbMode(env)!=="hyperdrive-rehearsal"||typeof jwt!=="string"||
+    jwt.length>12000||!(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).test(jwt))return null;
+ const origin=exactOrigin(env.FBMN_ADMIN_API_BASE_URL,/^fbmn-admin-http-rehearsal\.[a-z0-9-]+\.workers\.dev$/);
+ return {url:origin+"/v1/admin/ceo-session",headers:{Authorization:"Bearer "+jwt,Accept:"application/json",
+  "X-FBMN-Rehearsal-Token":env.FBMN_CEO_ADMIN_REHEARSAL_TOKEN}};
 }
 export function createRehearsalCeoDb(env=process.env,fetcher=fetch){
  if(ceoDbMode(env)!=="hyperdrive-rehearsal")throw Error("push_not_configured");

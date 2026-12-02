@@ -1,5 +1,6 @@
 import "server-only";
 import {ceoAuth} from "./auth-server";
+import {ceoDbMode,rehearsalCeoSessionRequest} from "./ceo-db-transport.mjs";
 import {readBearerJwt} from "./bearer-jwt.mjs";
 import {ceoScope,canAccessCeo} from "./ceo-user01-scope.mjs";
 type Gate={status:number;token?:string;subject?:string;role?:string;permissions?:string[]};
@@ -12,8 +13,8 @@ export function workerOrigin():string|null{
 /** Short-lived same-origin Neon browser bearer (or server cookie fallback) -> Worker.
  * The Worker verifies JWT and Owner DB grants. Never log or persist credentials. */
 export async function requireOwner(request?:Request,verifiedScope?:string):Promise<Gate>{
- const base=workerOrigin();
- if(!base)return {status:503};
+ const base=workerOrigin(),mode=ceoDbMode();
+ if(!base||!mode)return {status:503};
  // Prefer same-origin, in-memory Neon JWT provided by the Flutter client,
  // matching the working Futurebook Admin flow. The Worker validates claims
  // and queries actual Owner grants; never authorize using client JWT claims.
@@ -29,13 +30,18 @@ export async function requireOwner(request?:Request,verifiedScope?:string):Promi
  }
  if(jwt.length>12000||!JWT.test(jwt))return {status:401};
  try{
-  const response=await fetch(base+"/v1/admin/session",{
-   cache:"no-store",redirect:"manual",headers:{Authorization:"Bearer "+jwt,Accept:"application/json"},
+  const rehearsal=mode==="hyperdrive-rehearsal"?rehearsalCeoSessionRequest(jwt):null;
+  if(mode==="hyperdrive-rehearsal"&&!rehearsal)return {status:503};
+  const response=await fetch(rehearsal?.url??base+"/v1/admin/session",{
+   cache:"no-store",redirect:"manual",headers:rehearsal?.headers??{Authorization:"Bearer "+jwt,Accept:"application/json"},
    signal:AbortSignal.timeout(4500)});
   if(response.status===401)return {status:401};
   if(response.status===403)return {status:403};
   if(response.status!==200)return {status:503};
-  const data=await response.json() as {data?:{role?:unknown;permissions?:unknown}};
+  const data=await response.json() as {ok?:unknown;target?:unknown;application?:unknown;route?:unknown;data?:{role?:unknown;permissions?:unknown}};
+  if(mode==="hyperdrive-rehearsal"&&(data?.ok!==true||data.target!=="rehearsal"||
+    data.application!=="admin"||data.route!=="/v1/admin/ceo-session"||
+    !Array.isArray(data.data?.permissions)||!data.data.permissions.every(p=>typeof p==="string")))return {status:503};
   const role=typeof data?.data?.role==="string"?data.data.role:"";
   const permissions=Array.isArray(data?.data?.permissions)&&data.data.permissions.every((p:unknown)=>typeof p==="string")
     ?data.data.permissions as string[]:[];

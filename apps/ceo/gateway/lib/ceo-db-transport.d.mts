@@ -2,3 +2,5 @@ export function ceoDbMode(env?:Record<string,string|undefined>):"neon"|"hyperdri
 export function createRehearsalCeoDb(env?:Record<string,string|undefined>,fetcher?:typeof fetch):{
  query(sql:string,values?:unknown[]):Promise<{rows:Record<string,unknown>[];rowCount:number|null}>;
 };
+
+export function rehearsalCeoSessionRequest(jwt:string,env?:Record<string,string|undefined>):{url:string;headers:Record<string,string>}|null;

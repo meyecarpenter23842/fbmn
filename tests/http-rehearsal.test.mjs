@@ -10,7 +10,7 @@ function fixture(target,{identity,sql="SELECT test",status=200,noDb=false,body}=
   async connect(){calls.push("connect");},async end(){calls.push("end");},
   async query(q){calls.push(q);return {rows:q.startsWith("SELECT current_database()")?[identity??{db:"fbmn_rehearsal",role,login:role}]:[]};}
  }),createApplication:createDbClient=>({async fetch(req,env){
-  captured={env,headers:req.headers};
+  captured={env,headers:req.headers,path:new URL(req.url).pathname};
   if(!noDb){const c=createDbClient({});try{await c.connect();await c.query(sql);}finally{await c.end();}}
   return new Response(JSON.stringify(body??{data:{role:"owner",channels:["x","y","z"],permissions:["x"],adminAccess:true,secret:"NEVER_EMIT"}}),{status});
  }})});
@@ -77,4 +77,30 @@ test("rehearsal templates have no routes, cron, R2, provider or production bindi
   if(target==="admin")assert.deepEqual(config.hyperdrive,[{binding:"ADMIN_HYPERDRIVE",id:"424c1a1470184416821817fc74d742f7"}]);
   else assert.equal(Object.hasOwn(config,"hyperdrive"),false);
  }
+});
+
+test("CEO session uses the existing verified Admin application, preserves actual permission keys only and rolls back",async()=>{
+ const permissions=["ceo.overview","ceo.notifications"];
+ const f=fixture("admin",{body:{data:{role:"ceo",permissions,channels:["private"],subject:"NEVER_EMIT",email:"NEVER_EMIT"}}});
+ const r=await f.run("/v1/admin/ceo-session",{headers:{Authorization:"Bearer fixture"}});
+ assert.equal(r.status,200);
+ assert.deepEqual(await r.json(),{ok:true,target:"rehearsal",application:"admin",route:"/v1/admin/ceo-session",data:{role:"ceo",permissions}});
+ assert.equal(f.captured().path,"/v1/admin/session");
+ assert.equal(f.captured().headers.get("Authorization"),"Bearer fixture");
+ assert.equal(f.captured().headers.has("X-FBMN-Rehearsal-Token"),false);
+ assert.equal(f.calls.at(-2),"ROLLBACK");
+ for(const opts of [{headers:{"X-FBMN-Rehearsal-Token":""}},{headers:{Authorization:"Bearer fixture",Origin:"https://example.invalid"}},{method:"POST"}]){
+  const denied=fixture("admin");
+  assert.ok([401,403,404].includes((await denied.run("/v1/admin/ceo-session",opts)).status));
+  assert.deepEqual(denied.calls,[]);
+ }
+ for(const permissions of [21,["ceo.overview","ceo.overview"],["made.up"],[{}]]){
+  const bad=fixture("admin",{body:{data:{role:"owner",permissions}}});
+  assert.equal((await bad.run("/v1/admin/ceo-session")).status,503);
+ }
+ const rejected=fixture("admin",{status:401,noDb:true});
+ assert.equal((await rejected.run("/v1/admin/ceo-session")).status,401);
+ const wrong=fixture("admin",{identity:{db:"neondb",role:"fbmn_admin_http_staging",login:"fbmn_admin_http_staging"}});
+ assert.equal((await wrong.run("/v1/admin/ceo-session")).status,503);
+ assert.equal((await fixture("public").run("/v1/admin/ceo-session")).status,404);
 });

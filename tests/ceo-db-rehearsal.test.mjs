@@ -4,18 +4,18 @@ import {readFileSync,readdirSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {CEO_DB_OPERATIONS,operationById,operationBySql,validOperationParams,serializeOperationResult} from "../apps/ceo/gateway/lib/ceo-db-catalog.mjs";
-import {ceoDbMode,createRehearsalCeoDb} from "../apps/ceo/gateway/lib/ceo-db-transport.mjs";
+import {ceoDbMode,createRehearsalCeoDb,rehearsalCeoSessionRequest} from "../apps/ceo/gateway/lib/ceo-db-transport.mjs";
 import {createCeoRehearsalWorker} from "../backend/admin-api/ceo-db-rehearsal-handler.mjs";
 const token="a".repeat(64);
 const env={VERCEL_ENV:"preview",FBMN_CEO_DB_TRANSPORT:"hyperdrive-rehearsal",
- FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-api-rehearsal.example.workers.dev",
+ FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-http-rehearsal.example.workers.dev",FBMN_CEO_ADMIN_REHEARSAL_TOKEN:"b".repeat(64),
  FBMN_CEO_DB_OPS_URL:"https://fbmn-ceo-db-rehearsal.example.workers.dev",FBMN_CEO_DB_OPS_TOKEN:token};
 const workerEnv={FBMN_CEO_DB_OPS_TOKEN:token,CEO_HYPERDRIVE:{connectionString:"fixture"},CEO_RATE_LIMITER:{limit:async()=>({success:true})}};
 test("CEO rehearsal mode is explicit, isolated from production and provider mutations; legacy default stays Neon",()=>{
  assert.equal(ceoDbMode({}),"neon");
  assert.equal(ceoDbMode(env),"hyperdrive-rehearsal");
  for(const overrides of [{VERCEL_ENV:"production"},{FBMN_ADMIN_API_BASE_URL:"https://futurebook-mien-nam-admin-api-staging.example.workers.dev"},
-   {FBMN_CEO_DB_OPS_URL:"https://evil.example"},{FBMN_CEO_DB_OPS_TOKEN:"bad"},{CRON_SECRET:"fixture"},
+   {FBMN_CEO_DB_OPS_URL:"https://evil.example"},{FBMN_CEO_DB_OPS_TOKEN:"bad"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:"bad"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:token},{FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-http-rehearsal.other.workers.dev"},{FBMN_CEO_PUSH_DATABASE_URL:"fixture"},{CRON_SECRET:"fixture"},
    {FBMN_CEO_ADS_MUTATIONS_ENABLED:"1"},{RESEND_API_KEY:"fixture"},{FBMN_CEO_DB_TRANSPORT:"bad"}])
   assert.equal(ceoDbMode({...env,...overrides}),null);
 });
@@ -97,4 +97,16 @@ test("all current CEO server database call sites are accounted for; no new raw-S
   if(!path.endsWith("ceo-ads-store.ts"))assert.doesNotMatch(c,/withAdsApprovalLock/);
  }
  assert.deepEqual(actual,expected);
+});
+
+test("CEO gate targets only the same-account protected rehearsal Admin endpoint with real JWT and separate token",()=>{
+ assert.deepEqual(rehearsalCeoSessionRequest("a.b.c",env),{url:env.FBMN_ADMIN_API_BASE_URL+"/v1/admin/ceo-session",headers:{Authorization:"Bearer a.b.c",Accept:"application/json","X-FBMN-Rehearsal-Token":"b".repeat(64)}});
+ for(const invalid of [{VERCEL_ENV:"production"},{FBMN_CEO_DB_TRANSPORT:"neon"},{FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-http-rehearsal.other.workers.dev"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:""},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:token}]){
+  assert.equal(rehearsalCeoSessionRequest("a.b.c",{...env,...invalid}),null);
+ }
+ assert.equal(rehearsalCeoSessionRequest("invalid",env),null);
+ const gate=readFileSync(new URL("../apps/ceo/gateway/lib/owner-gate.ts",import.meta.url),"utf8");
+ assert.match(gate,/rehearsalCeoSessionRequest\(jwt\)/);
+ assert.match(gate,/data\.route!=="\/v1\/admin\/ceo-session"/);
+ assert.match(gate,/canAccessCeo\(role,permissions,scope\)/);
 });
