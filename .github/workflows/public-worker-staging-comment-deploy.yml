@@ -7,10 +7,6 @@ permissions:
   actions: read
   issues: read
   pull-requests: read
-concurrency:
-  group: fbmn-public-worker-staging-owner-release
-  cancel-in-progress: false
-
 jobs:
   authorize:
     if: >-
@@ -45,6 +41,10 @@ jobs:
             appendFileSync(process.env.GITHUB_OUTPUT,"sha="+r.sha+"\npr_number="+r.pr_number+"\n");
           '
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Deploy existing Public Worker STAGING without replacing bindings
     needs: authorize
     runs-on: ubuntu-latest

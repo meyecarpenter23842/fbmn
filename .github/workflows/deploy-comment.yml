@@ -10,10 +10,6 @@ permissions:
   issues: read
   pull-requests: read
 
-concurrency:
-  group: fbmn-web-comment-deploy
-  cancel-in-progress: false
-
 jobs:
   authorize:
     name: Validate owner / PR / CI
@@ -46,6 +42,10 @@ jobs:
           DEPLOY_COMMAND: ${{ github.event.comment.body }}
 
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Deploy approved commit
     needs: authorize
     runs-on: ubuntu-latest

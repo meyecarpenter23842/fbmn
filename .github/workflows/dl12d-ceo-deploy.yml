@@ -10,10 +10,6 @@ permissions:
   checks: read
   actions: read
 
-concurrency:
-  group: fbmn-ceo-issue-release
-  cancel-in-progress: false
-
 jobs:
   authorize:
     if: >-
@@ -49,6 +45,10 @@ jobs:
           IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
 
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Deploy only fbmn-ceo
     needs: authorize
     runs-on: ubuntu-24.04

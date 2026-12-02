@@ -10,10 +10,6 @@ permissions:
   issues: read
   pull-requests: read
 
-concurrency:
-  group: fbmn-admin-production-comment-release
-  cancel-in-progress: false
-
 jobs:
   authorize:
     name: Authorize merged PR and reviewed main CI
@@ -44,6 +40,10 @@ jobs:
           DEPLOY_COMMAND: ${{ github.event.comment.body }}
 
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Build, stage and promote only fbmn-admin
     needs: authorize
     runs-on: ubuntu-latest

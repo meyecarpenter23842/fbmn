@@ -81,5 +81,30 @@ test("all ordinary production deployment and promotion steps are preceded by the
   }
   assert.ok(count>0,path);
  }
- assert.match(JSON.parse(read("backend/public-api/package.json")).scripts.deploy,/assert-db-release-alignment\.mjs worker && wrangler deploy/);
+ const deploy=JSON.parse(read("backend/public-api/package.json")).scripts.deploy;
+ assert.doesNotMatch(deploy,/wrangler/);
+ assert.match(deploy,/serialized GitHub release workflow/);
+ assert.match(deploy,/process\.exit\(1\)/);
+});
+
+test("every publishing job shares the same repository-wide lock until the last mutation",()=>{
+ const group="fbmn-coordinated-db-production-release";
+ for(const path of ["admin-worker-staging-comment-deploy","public-worker-staging-comment-deploy","ops-deploy-comment",
+  "dl12d-ceo-deploy","admin-production-comment-deploy","deploy-comment"]){
+  const y=read(".github/workflows/"+path+".yml");
+  assert.doesNotMatch(y,/^concurrency:/m,"unrelated comments must not acquire the production lock");
+  const jobs=y.split(/^  (?=[a-z-]+:\n)/m).slice(1);
+  let count=0;
+  for(const job of jobs){
+   if(!/wrangler deploy --config wrangler\.jsonc|vercel deploy --prebuilt|vercel promote /.test(job))continue;
+   assert.ok(job.includes("    concurrency:\n      group: "+group+"\n      cancel-in-progress: false\n"),path);
+   assert.equal((job.match(/^\s+group:/gm)||[]).length,1,path);
+   assert.match(job,/assert-db-release-alignment\.mjs (worker|web|admin|ceo)/);
+   count++;
+  }
+  assert.equal(count,path==="ops-deploy-comment"?4:1,path);
+ }
+});
+test("a release cannot use a separate concurrency namespace in the primary repo",async()=>{
+ await assert.rejects(()=>assertReleaseAligned(receipt,{...env,GITHUB_REPOSITORY:"alibaba240185/fbmn"},sha,fake()),/fresh/);
 });

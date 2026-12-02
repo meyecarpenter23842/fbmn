@@ -8,7 +8,7 @@ permissions:
   issues: read
   pull-requests: read
   checks: read
-# Serialize actual authorized release jobs with the established PR-comment releases.
+# Serialize all authorized publish jobs with the same repo-wide production lock.
 jobs:
   authorize:
     if: >-
@@ -45,7 +45,7 @@ jobs:
   website:
     if: needs.authorize.outputs.target == 'website-stage'
     concurrency:
-      group: fbmn-web-comment-deploy
+      group: fbmn-coordinated-db-production-release
       cancel-in-progress: false
     name: Deploy approved commit
     needs: authorize
@@ -146,7 +146,7 @@ jobs:
   admin:
     if: needs.authorize.outputs.target == 'admin-production'
     concurrency:
-      group: fbmn-admin-production-comment-release
+      group: fbmn-coordinated-db-production-release
       cancel-in-progress: false
     name: Build, stage and promote only fbmn-admin
     needs: authorize
@@ -298,7 +298,7 @@ jobs:
   admin-worker:
     if: needs.authorize.outputs.target == 'admin-worker-live'
     concurrency:
-      group: fbmn-admin-worker-staging-owner-release
+      group: fbmn-coordinated-db-production-release
       cancel-in-progress: false
     name: Deploy only restricted Admin Worker STAGING
     needs: authorize
@@ -379,7 +379,7 @@ jobs:
   public-worker:
     if: needs.authorize.outputs.target == 'public-worker-live'
     concurrency:
-      group: fbmn-public-worker-staging-owner-release
+      group: fbmn-coordinated-db-production-release
       cancel-in-progress: false
     name: Deploy existing Public Worker STAGING without replacing bindings
     needs: authorize

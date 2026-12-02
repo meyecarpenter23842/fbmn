@@ -59,7 +59,7 @@ export async function assertReleaseAligned(receipt,env,checkout,fetcher=fetch){
  assertReviewedReceipt(receipt);
  const repo=env.GITHUB_REPOSITORY;
  const expected=env.FBMN_RELEASE_SHA;
- need(["meyecarpenter23842/fbmn","alibaba240185/fbmn"].includes(repo)&&env.GITHUB_RUN_ATTEMPT==="1"&&
+ need(repo==="meyecarpenter23842/fbmn"&&env.GITHUB_RUN_ATTEMPT==="1"&&
   sha.test(expected||"")&&checkout===expected,"not a fresh approved main checkout");
  need(env.GH_TOKEN&&env.CLOUDFLARE_API_TOKEN&&env.VERCEL_TOKEN,"required release verification credentials are missing");
  async function read(url,token,label){

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "deploy": "node ../../scripts/assert-db-release-alignment.mjs worker && wrangler deploy -c ./wrangler.jsonc"
+    "deploy": "node -e \"console.error('Production deploy requires the serialized GitHub release workflow'); process.exit(1)\""
   },
   "dependencies": {
     "pg": "8.16.3"
