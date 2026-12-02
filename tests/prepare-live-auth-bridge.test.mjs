@@ -28,6 +28,7 @@ assert sql.index("has_database_privilege(oid,current_database(),'CONNECT')")<sql
 assert sql.index("REVOKE EXECUTE ON FUNCTION public.postgres_fdw_handler()")<sql.index("COPY pg_temp")
 assert sql.index("SET LOCAL log_statement='none'")<sql.index(payload)
 assert sql.count(payload)==1 and "fixture-password-not-real" not in sql
+assert "FROM STDIN;\n"+payload+"\n\\.\n" in sql
 assert sql.index("CREATE USER MAPPING FOR neondb_owner")<sql.index("Auth FDW local security configuration PASS")<sql.index("Live candidate Auth identity/staff acceptance failed")<sql.index("\nCOMMIT;\n")
 assert "GRANT CONNECT" not in sql and "ALTER ROLE" not in sql
 try: m["live_target"]("SELECT 1;")

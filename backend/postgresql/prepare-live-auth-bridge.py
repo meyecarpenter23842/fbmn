@@ -61,8 +61,7 @@ SET LOCAL log_min_messages='panic';
 CREATE TEMP TABLE fbmn_mapping_input (encoded text NOT NULL) ON COMMIT DROP;
 COPY pg_temp.fbmn_mapping_input(encoded) FROM STDIN;
 """
-MAPPING_END = r"""
-\.
+MAPPING_END = r"""\.
 DO $mapping$
 DECLARE secret text;
 BEGIN
@@ -188,8 +187,10 @@ def main(argv):
     psql(TARGET,live_sql(payload),host,branch,"Isolated live Auth preparation")
     # Separate connection confirms committed bridge, exact options and remote
     # Auth read; target remains denied to application logins.
-    psql(TARGET,live_target(read("verify-rehearsal-neon-auth.sql")),
-         host,branch,"Live Auth readback")
+    counts = psql(TARGET,live_target(read("verify-rehearsal-neon-auth.sql")),
+         host,branch,"Live Auth readback").strip().splitlines()
+    if len(counts)!=3 or not all(x.isdecimal() for x in counts) or int(counts[0])<1 or int(counts[1])!=0 or int(counts[2])<1:
+        raise RuntimeError("Live Auth readback failed; no secret output")
     print("FBMN_LIVE_AUTH_PASS (application CONNECT remains closed)",flush=True)
 
 if __name__=="__main__":
