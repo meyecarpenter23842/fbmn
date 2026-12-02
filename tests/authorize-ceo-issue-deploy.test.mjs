@@ -78,10 +78,15 @@ test("stage-only authorizer accepts actual exact-head bot receipt only with comp
  const receipt={id:7340531414,user:bot,created_at:time,updated_at:time,
   body:"<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. :rocket:\n\n**Reviewed commit:** \x60"+short+"\x60\n\n<details>About Codex</details>"};
  const older="c11bb8d131b6b28e4535c696cf8ceb274051d15c";
- const read=({commit=sha,reviews=[],findings=[]}={})=>async path=>{
+ const read=({commit=sha,reviews=[],findings=[],fresh=[receipt]}={})=>async path=>{
   if(path==="commits/"+short)return {sha:commit};
   if(path==="pulls/132/reviews?per_page=100&page=1")return reviews;
   if(path==="pulls/132/comments?per_page=100&page=1")return findings;
+  if(path==="issues/132/comments?per_page=100&page=1"){
+   if(fresh instanceof Error)throw fresh;
+   return fresh.slice(0,100);
+  }
+  if(path==="issues/132/comments?per_page=100&page=2")return fresh.slice(100,200);
   throw Error("Unexpected evidence endpoint");
  };
  await assert.doesNotReject(()=>assertStageCodexReview([receipt],sha,132,read()));
@@ -94,5 +99,15 @@ test("stage-only authorizer accepts actual exact-head bot receipt only with comp
  await assert.rejects(()=>assertStageCodexReview([receipt,later],sha,132,read()),/newer Codex/);
  const running={...later,user:bot,body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{commit_sha:sha,status:"running"}})+" -->"};
  await assert.rejects(()=>assertStageCodexReview([receipt,running],sha,132,read()),/outstanding/);
+ for(const fresh of [[receipt,later],[receipt,running],
+  [...Array.from({length:99},(_,i)=>({id:i+1,user:{login:"owner",type:"User"},body:"ordinary comment"})),receipt,later]])
+  await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,read({fresh})),/newer Codex|structured state/);
+ for(const fresh of [[],[{...receipt,body:receipt.body+" edited"}],[{...receipt,updated_at:later.updated_at}]])
+  await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,read({fresh})),/changed or disappeared/);
+ await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,read({fresh:new Error("fresh comments unavailable")})),/fresh comments unavailable/);
+ await assert.doesNotReject(()=>assertStageCodexReview([receipt],sha,132,read({fresh:[receipt,{...later,body:"ordinary comment"}]})));
+ const order=[],readFixture=read();
+ await assert.doesNotReject(()=>assertStageCodexReview([receipt],sha,132,async path=>{order.push(path);return readFixture(path);}));
+ assert.deepEqual(order,["commits/"+short,"pulls/132/reviews?per_page=100&page=1","pulls/132/comments?per_page=100&page=1","issues/132/comments?per_page=100&page=1"]);
  await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,async()=>{throw Error("unavailable")}),/unavailable/);
 });

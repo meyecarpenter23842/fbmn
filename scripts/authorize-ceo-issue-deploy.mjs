@@ -79,22 +79,30 @@ export async function assertStageCodexReview(issueComments,sha,pr,read){
  requireCondition(!!latest,"No exact-head clean Codex receipt");
  const receiptTime=commentTime(latest.c);
  // Any subsequent review request or bot status can supersede this receipt.
- requireCondition(!issueComments.some(c=>commentTime(c)>=receiptTime&&c.id!==latest.c.id&&
-  (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
-  (commentTime(c)>receiptTime||c.id>latest.c.id)),"A newer Codex review is pending or not clean");
+ function assertFreshReceipt(snapshot){
+  requireCondition(Array.isArray(snapshot),"Invalid Codex issue comment evidence");
+  requireCondition(snapshot.some(c=>isCodexBot(c)&&c.id===latest.c.id&&
+   c.body===latest.c.body&&c.created_at===latest.c.created_at&&c.updated_at===latest.c.updated_at),
+   "Clean Codex receipt changed or disappeared");
+  requireCondition(!snapshot.some(c=>commentTime(c)>=receiptTime&&c.id!==latest.c.id&&
+   (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
+   (commentTime(c)>receiptTime||c.id>latest.c.id)),"A newer Codex review is pending or not clean");
+  requireCondition(latestReview(snapshot,sha)===undefined,"Codex structured state changed during evidence collection");
+ }
+ assertFreshReceipt(issueComments);
  const resolved=await read("commits/"+latest.match[1]);
  requireCondition(resolved?.sha===sha,"Codex receipt commit abbreviation does not resolve to exact head");
  async function all(endpoint){
   const out=[];
   for(let page=1;page<=50;page++){
-   const group=await read("pulls/"+pr+"/"+endpoint+"?per_page=100&page="+page);
+   const group=await read(endpoint+"?per_page=100&page="+page);
    requireCondition(Array.isArray(group),"Invalid Codex review evidence");
    out.push(...group);
    if(group.length<100)return out;
   }
   throw Error("Too many review records to authorize safely");
  }
- const reviews=await all("reviews"),findings=await all("comments");
+ const reviews=await all("pulls/"+pr+"/reviews"),findings=await all("pulls/"+pr+"/comments");
  // GitHub can move commit_id forward when an older inline comment remains
  // attached to a changed file. original_commit_id identifies the reviewed code.
  // Be conservative: any Codex review submission/finding on this head blocks the
@@ -102,6 +110,8 @@ export async function assertStageCodexReview(issueComments,sha,pr,read){
  requireCondition(!reviews.some(r=>isCodexBot(r)&&(!r.commit_id||r.commit_id===sha))&&
   !findings.some(c=>isCodexBot(c)&&(!c.original_commit_id&&!c.commit_id||(c.original_commit_id||c.commit_id)===sha)),
   "Codex review submissions or findings exist on this exact head");
+ // Re-read all issue comment pages after collecting review evidence.
+ assertFreshReceipt(await all("issues/"+pr+"/comments"));
 }
 async function gh(token,path){
  const res=await fetch("https://api.github.com/"+path,{headers:{
