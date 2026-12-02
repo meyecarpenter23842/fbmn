@@ -64,6 +64,18 @@ export function assertStagedBindings(expected,actual){
   }
  }
 }
+// Log a fixed operation label and status only. Never print response bodies,
+// request URLs, secrets, or exceptions from the underlying HTTP library.
+export async function requestStageControlPlane(label,url,token,body,fetcher=fetch){
+ need(/^(GitHub main|Cloudflare (Admin|Public) (deployments|subdomain|schedules|versions|version detail|version upload)|Cloudflare Hyperdrive (Admin|Public|CEO)|Vercel (CEO custom alias|CEO platform alias|CEO project|staged CEO))$/.test(label),"invalid control-plane operation");
+ const method=body?"POST":"GET";
+ let r;
+ try{
+  r=await fetcher(url,{method,body:body?JSON.stringify(body):undefined,headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(body?120000:20000)});
+ }catch{need(false,label+" "+method+" network request failed");}
+ need(r?.ok,label+" "+method+" HTTP "+(Number.isInteger(r?.status)&&r.status>=100&&r.status<=599?r.status:"unknown"));
+ try{return await r.json();}catch{need(false,label+" "+method+" invalid JSON");}
+}
 function config(path){return JSON.parse(readFileSync(new URL(path,root),"utf8").split("\n").filter(x=>!x.trimStart().startsWith("//")).join("\n"))}
 function summary(line){console.log(line);if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,line+"\n")}
 export function assertOldTraffic({admin,publicWorker,ceoAliases,preview,cron,protection}){
@@ -82,47 +94,59 @@ async function cli(){
  if(mode==="--phase-only"){assertPendingStage(receipt,env);summary("FBMN pending cutover staging only");return;}
  const checkout=execFileSync("git",["rev-parse","HEAD"],{cwd:fileURLToPath(root),encoding:"utf8"}).trim();
  assertPendingStage(receipt,env,checkout);
- need(["--preflight","--stage-workers","--verify-ceo"].includes(mode),"unsupported operation");
- need(env.GH_TOKEN&&env.CLOUDFLARE_API_TOKEN&&env.VERCEL_TOKEN,"release credentials missing");
+ need(["--control-plane-preflight","--preflight","--stage-workers","--verify-ceo"].includes(mode),"unsupported operation");
+ need(env.GH_TOKEN,"GitHub token missing");
+ need(env.CLOUDFLARE_API_TOKEN,"GitHub secret CLOUDFLARE_API_TOKEN missing");
+ need(env.VERCEL_TOKEN,"GitHub secret VERCEL_TOKEN missing");
  await verifyLiveStageCommand(env);
  const admin=config("backend/admin-api/wrangler.jsonc"),pub=config("backend/public-api/wrangler.jsonc");
  assertCandidateConfigs(admin,pub);
- assertCeoBuildEnv("production",parseEnv(readFileSync(new URL(".vercel/.env.production.local",root),"utf8")));
- async function req(url,token,body){
-  try{
-   const r=await fetch(url,{method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(body?120000:20000)});
-   need(r.ok,"control-plane HTTP "+r.status);
-   return await r.json();
-  }catch{throw Error("FBMN CUTOVER STAGE BLOCKED: control-plane request failed");}
+ if(mode!=="--control-plane-preflight")assertCeoBuildEnv("production",parseEnv(readFileSync(new URL(".vercel/.env.production.local",root),"utf8")));
+ async function cf(label,path,body){
+  const r=await requestStageControlPlane("Cloudflare "+label,CF+path,env.CLOUDFLARE_API_TOKEN,body);
+  need(r?.success===true&&r.result!=null,"Cloudflare "+label+" rejected request");
+  return r.result;
  }
- async function cf(path,body){const r=await req(CF+path,env.CLOUDFLARE_API_TOKEN,body);need(r.success===true&&r.result!=null,"Cloudflare rejected request");return r.result;}
- async function vercel(path){return req(V+path+TEAM,env.VERCEL_TOKEN);}
- async function main(){const r=await req("https://api.github.com/repos/"+DEV+"/git/ref/heads/main",env.GH_TOKEN);need(r.object?.sha===checkout,"main advanced");}
+ async function vercel(label,path){return requestStageControlPlane("Vercel "+label,V+path+TEAM,env.VERCEL_TOKEN);}
+ async function main(){const r=await requestStageControlPlane("GitHub main","https://api.github.com/repos/"+DEV+"/git/ref/heads/main",env.GH_TOKEN);need(r.object?.sha===checkout,"main advanced");}
  const path=n=>"/workers/scripts/"+n;
+ const workerLabel=n=>n===ADMIN?"Admin":"Public";
  async function oldTraffic(){
   await main();
   const state={
-   admin:await cf(path(ADMIN)+"/deployments"),publicWorker:await cf(path(PUBLIC)+"/deployments"),
-   ceoAliases:[await vercel("/v13/deployments/ceo.fbmn.vn"),await vercel("/v13/deployments/fbmn-ceo.vercel.app")],
-   preview:[await cf(path(ADMIN)+"/subdomain"),await cf(path(PUBLIC)+"/subdomain")],
-   cron:[await cf(path(ADMIN)+"/schedules"),await cf(path(PUBLIC)+"/schedules")],
-   protection:(await vercel("/v9/projects/"+CEO)).ssoProtection?.deploymentType
+   admin:await cf("Admin deployments",path(ADMIN)+"/deployments"),publicWorker:await cf("Public deployments",path(PUBLIC)+"/deployments"),
+   ceoAliases:[await vercel("CEO custom alias","/v13/deployments/ceo.fbmn.vn"),await vercel("CEO platform alias","/v13/deployments/fbmn-ceo.vercel.app")],
+   preview:[await cf("Admin subdomain",path(ADMIN)+"/subdomain"),await cf("Public subdomain",path(PUBLIC)+"/subdomain")],
+   cron:[await cf("Admin schedules",path(ADMIN)+"/schedules"),await cf("Public schedules",path(PUBLIC)+"/schedules")],
+   protection:(await vercel("CEO project","/v9/projects/"+CEO)).ssoProtection?.deploymentType
   };
   assertOldTraffic(state);
-  for(const [id,role,limit] of [["424c1a1470184416821817fc74d742f7","fbmn_admin_http_staging",5],["69bb17ecf6d341e6821c01da6d77fe24","fbmn_p5_public_login",10],["ce187373580a4577ad65604dc4aa9bc0","fbmn_ceo_push_login",10]]){
-   const h=await cf("/hyperdrive/configs/"+id);
+  for(const [label,id,role,limit] of [["Admin","424c1a1470184416821817fc74d742f7","fbmn_admin_http_staging",5],["Public","69bb17ecf6d341e6821c01da6d77fe24","fbmn_p5_public_login",10],["CEO","ce187373580a4577ad65604dc4aa9bc0","fbmn_ceo_push_login",10]]){
+   const h=await cf("Hyperdrive "+label,"/hyperdrive/configs/"+id);
    need(h.id===id&&h.origin?.database==="fbmn_live"&&h.origin.user===role&&h.origin.service_id==="01a23077-fdb9-7703-a753-bfc528ca6952"&&h.caching?.disabled===true&&h.origin_connection_limit===limit,"Hyperdrive drift");
   }
   // This is the last read before an upload. A deleted, edited or unavailable
   // Owner comment stops further work even if the workflow event is unchanged.
   await verifyLiveStageCommand(env);
  }
+ async function verifyUnstagedWorkers(){
+  const aLatest=(await cf("Admin versions",path(ADMIN)+"/versions")).items?.[0]?.id;
+  const pLatest=(await cf("Public versions",path(PUBLIC)+"/versions")).items?.[0]?.id;
+  need(aLatest===SECRET_STAGE&&pLatest===OLD[PUBLIC],"latest Worker version changed; inspect partial staging before any retry");
+  const prior=await cf("Admin version detail","/workers/workers/"+ADMIN+"/versions/"+SECRET_STAGE);
+  need(prior.id===SECRET_STAGE&&ADMIN_SECRETS.every(n=>prior.bindings?.filter(x=>x.name===n&&x.type==="secret_text").length===1),"dedicated immutable Admin secret source missing");
+ }
  await oldTraffic();
+ if(mode==="--control-plane-preflight"){
+  await verifyUnstagedWorkers();
+  await verifyLiveStageCommand(env);
+  summary("FBMN CUTOVER CONTROL PLANE PREFLIGHT PASS (read-only; no build or upload yet)");return;
+ }
  if(mode==="--preflight"){summary("FBMN CUTOVER STAGING PREFLIGHT PASS (old traffic intact; CEO environment valid)");return;}
  if(mode==="--verify-ceo"){
   const u=new URL(env.STAGED_CEO_URL||"");
   need(u.protocol==="https:"&&u.origin===env.STAGED_CEO_URL&&u.hostname.endsWith(".vercel.app")&&!["fbmn-ceo.vercel.app","fbmn-ceo-alibaba240185.vercel.app"].includes(u.hostname),"invalid staged deployment URL");
-  const d=await vercel("/v13/deployments/"+u.hostname);
+  const d=await vercel("staged CEO","/v13/deployments/"+u.hostname);
   need(d.id!==OLD_CEO&&/^dpl_[A-Za-z0-9]+$/.test(d.id||"")&&(d.projectId??d.project?.id)===CEO&&d.readyState==="READY"&&d.target==="production","staged CEO is not a distinct ready production build");
   need(d.url===u.hostname&&d.meta?.fbmnCutoverSha===checkout,"deployment hostname or staged commit mismatch");
   await oldTraffic();
@@ -130,11 +154,7 @@ async function cli(){
   summary("FBMN_CUTOVER_STAGE_ONLY_PASS (no active traffic switched)");
   return;
  }
- const aLatest=(await cf(path(ADMIN)+"/versions")).items?.[0]?.id;
- const pLatest=(await cf(path(PUBLIC)+"/versions")).items?.[0]?.id;
- need(aLatest===SECRET_STAGE&&pLatest===OLD[PUBLIC],"latest Worker version changed; inspect partial staging before any retry");
- const prior=await cf("/workers/workers/"+ADMIN+"/versions/"+SECRET_STAGE);
- need(prior.id===SECRET_STAGE&&ADMIN_SECRETS.every(n=>prior.bindings?.filter(x=>x.name===n&&x.type==="secret_text").length===1),"dedicated immutable Admin secret source missing");
+ await verifyUnstagedWorkers();
  for(const [cfg,dir] of [[admin,".tmp-admin-worker-bundle/"],[pub,".tmp-worker-bundle/"]]){
   const folder=new URL(dir,root),entries=readdirSync(folder,{withFileTypes:true});
   const modules=entries.filter(x=>x.isFile()&&/\.(js|mjs)$/.test(x.name));
@@ -143,10 +163,10 @@ async function cli(){
   need(bytes.length>0&&bytes.length<1000000,"bundle size invalid");
   const request=workerVersionRequest(cfg,filename,bytes,checkout);
   await oldTraffic();
-  const up=await cf(request.path,request.body);
+  const up=await cf(workerLabel(cfg.name)+" version upload",request.path,request.body);
   need(UUID.test(up.id||""),"missing staged version id");
   summary("FBMN_CUTOVER_VERSION_STAGED "+cfg.name+" "+up.id+" SHA256="+createHash("sha256").update(bytes).digest("hex")+" COMMIT="+checkout);
-  const detail=await cf("/workers/workers/"+cfg.name+"/versions/"+up.id);
+  const detail=await cf(workerLabel(cfg.name)+" version detail","/workers/workers/"+cfg.name+"/versions/"+up.id);
   need(detail.id===up.id&&detail.annotations?.["workers/tag"]==="fbmn-cutover-"+checkout&&
    detail.main_module===filename&&detail.compatibility_date===cfg.compatibility_date&&
    JSON.stringify([...(detail.compatibility_flags||[])].sort())===JSON.stringify([...cfg.compatibility_flags].sort()),

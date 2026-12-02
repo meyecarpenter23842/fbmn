@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {assertPendingStage,makeBindings,assertStagedBindings,assertOldTraffic,workerVersionRequest} from "../scripts/prepare-db-cutover-release.mjs";
+import {assertPendingStage,makeBindings,assertStagedBindings,assertOldTraffic,workerVersionRequest,requestStageControlPlane} from "../scripts/prepare-db-cutover-release.mjs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const sha="a".repeat(40),env={GITHUB_REPOSITORY:"meyecarpenter23842/fbmn",GITHUB_RUN_ATTEMPT:"1",FBMN_RELEASE_SHA:sha,DEPLOY_TARGET:"production"};
 const admin="futurebook-mien-nam-admin-api-staging";
@@ -58,4 +58,32 @@ test("coordinated stage command cannot publish or bypass normal release gates",(
  const ordinary=read(".github/workflows/dl12d-ceo-deploy.yml");
  assert.doesNotMatch(ordinary,/\/stage db cutover/);
  assert.match(ordinary,/assert-db-release-alignment\.mjs --phase-only/);
+});
+
+
+test("control plane errors identify only the fixed operation, method and status",async()=>{
+ const sensitive="never-print-token-or-response";
+ const url="https://example.invalid/"+sensitive;
+ let calls=0;
+ await assert.rejects(()=>requestStageControlPlane("Cloudflare Hyperdrive Admin",url,sensitive,undefined,async(_url,options)=>{
+  calls++;assert.equal(options.headers.Authorization,"Bearer "+sensitive);
+  return {ok:false,status:403,json:()=>assert.fail("error body must not be read")};
+ }),{message:"FBMN CUTOVER STAGE BLOCKED: Cloudflare Hyperdrive Admin GET HTTP 403"});
+ assert.equal(calls,1);
+ await assert.rejects(()=>requestStageControlPlane("Vercel CEO custom alias",url,sensitive,undefined,async()=>({ok:false,status:404})),{message:"FBMN CUTOVER STAGE BLOCKED: Vercel CEO custom alias GET HTTP 404"});
+ await assert.rejects(()=>requestStageControlPlane("Cloudflare Admin version upload",url,sensitive,{secret:sensitive},async()=>{throw Error(sensitive)}),{message:"FBMN CUTOVER STAGE BLOCKED: Cloudflare Admin version upload POST network request failed"});
+ await assert.rejects(()=>requestStageControlPlane("GitHub main",url,sensitive,undefined,async()=>({ok:true,json:async()=>{throw Error(sensitive)}})),{message:"FBMN CUTOVER STAGE BLOCKED: GitHub main GET invalid JSON"});
+ await assert.rejects(()=>requestStageControlPlane(sensitive,url,sensitive,undefined,()=>assert.fail("invalid label")),/invalid control-plane operation/);
+ assert.deepEqual(await requestStageControlPlane("GitHub main",url,sensitive,undefined,async()=>({ok:true,json:async()=>({object:{sha}})})),{object:{sha}});
+});
+test("fresh authorized stage checks real control-plane permissions before expensive builds",()=>{
+ const w=read(".github/workflows/db-cutover-stage.yml"),s=read("scripts/prepare-db-cutover-release.mjs");
+ const early=w.indexOf("node scripts/prepare-db-cutover-release.mjs --control-plane-preflight");
+ assert.ok(early>w.indexOf("Revalidate sync, CI and review before accessing secrets"));
+ assert.ok(early<w.indexOf("uses: subosito/flutter-action@v2"));
+ assert.ok(early<w.indexOf("npm install --no-audit --no-fund"));
+ assert.ok(early<w.indexOf("vercel pull --yes"));
+ assert.match(s,/if\(mode!=="--control-plane-preflight"\)assertCeoBuildEnv/);
+ assert.match(s,/if\(mode==="--control-plane-preflight"\)\{\s*await verifyUnstagedWorkers\(\);\s*await verifyLiveStageCommand\(env\);\s*summary\([^\n]+\);return;/);
+ assert.match(w,/node scripts\/prepare-db-cutover-release\.mjs --preflight/);
 });

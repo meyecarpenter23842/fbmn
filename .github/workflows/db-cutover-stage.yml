@@ -80,6 +80,24 @@ jobs:
           STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
           STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
           EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Read-only control-plane preflight before installing or building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+        run: node scripts/prepare-db-cutover-release.mjs --control-plane-preflight
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
@@ -102,9 +120,6 @@ jobs:
           cp -a apps/ceo/flutter/build/web/. apps/ceo/gateway/public/ceo/
           test -s apps/ceo/gateway/public/ceo/index.html
           test -s apps/ceo/gateway/public/ceo/main.dart.js
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
       - name: Verify Owner gateway
         working-directory: apps/ceo/gateway
         run: |
@@ -113,10 +128,6 @@ jobs:
           npm run lint
           npm run typecheck
           npm test
-      - name: Require existing GitHub Vercel token secret
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: test -n "$VERCEL_TOKEN" || { echo 'GitHub secret VERCEL_TOKEN missing'; exit 1; }
       - name: Install approved Vercel CLI
         run: npm install -g "vercel@$VERCEL_CLI_VERSION" --no-audit --no-fund
       - name: Link only the CEO project at monorepo root
