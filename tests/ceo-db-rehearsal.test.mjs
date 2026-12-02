@@ -108,7 +108,7 @@ test("CEO gate targets only the same-account protected rehearsal Admin endpoint 
  assert.equal(rehearsalCeoSessionRequest("invalid",env),null);
  const gate=readFileSync(new URL("../apps/ceo/gateway/lib/owner-gate.ts",import.meta.url),"utf8");
  assert.match(gate,/rehearsalCeoSessionRequest\(jwt\)/);
- assert.match(gate,/AbortSignal\.timeout\(rehearsal\?\.timeoutMs\?\?4500\)/);
+ assert.match(gate,/AbortSignal\.timeout\(rehearsal\?\.timeoutMs\?\?\(mode==="hyperdrive-vps"\?20_000:4500\)\)/);
  assert.match(gate,/data\.route!=="\/v1\/admin\/ceo-session"/);
  assert.match(gate,/canAccessCeo\(role,permissions,scope\)/);
 });
@@ -145,7 +145,8 @@ test("rehearsal alert snapshot uses one fixed RPC and preserves full counts and 
  for(const patch of [{chat_count:"NaN"},{chat_count:"199"},{chat_ids:[]},{mail_ids:[null]},{contact:"-1"},{delayed_push:"9007199254740992"}])
   assert.throws(()=>formatAlertsSnapshot({...row,...patch}));
  const route=readFileSync(new URL("../apps/ceo/gateway/app/api/ceo/alerts/route.ts",import.meta.url),"utf8");
- assert.ok(route.indexOf('if(ceoDbMode()==="hyperdrive-rehearsal")')<route.indexOf("await refreshMailIndexIfDue()"));
+ assert.ok(route.indexOf('if(ceoDbMode()==="hyperdrive-rehearsal"||ceoDbMode()==="hyperdrive-vps")')<route.indexOf("await refreshMailIndexIfDue()"));
+ assert.match(route,/if\(ceoDbMode\(\)==="hyperdrive-vps"\)await refreshMailIndexIfDue/);
  assert.match(route,/db\.query\(CEO_ALERTS_SNAPSHOT_SQL,\[owner\.subject\]\)/);
 });
 test("snapshot Worker makes a single business query after identity guard and projects only reviewed fields",async()=>{

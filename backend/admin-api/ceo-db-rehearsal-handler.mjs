@@ -24,9 +24,17 @@ async function boundedBody(request){
  return JSON.parse(raw);
 }
 export function createCeoRehearsalWorker({createClient}){
+ return createCeoDbWorker({createClient,target:"rehearsal",database:"fbmn_rehearsal"});
+}
+// Only the production Admin entrypoint can construct this fixed-target handler.
+export function createCeoLiveWorker({createClient}){
+ return createCeoDbWorker({createClient,target:"live",database:"fbmn_live"});
+}
+function createCeoDbWorker({createClient,target,database}){
  return {async fetch(request,env){
   const u=new URL(request.url);
   if(request.method!=="POST"||u.pathname!=="/v1/ceo/db"||u.search)return fail(404,"not_found");
+  if(target==="live"&&(env?.EXPECTED_DB_NAME!=="fbmn_live"||request.headers.has("Origin")))return fail(503,"not_configured");
   if(typeof env?.FBMN_CEO_DB_OPS_TOKEN!=="string"||!TOKEN.test(env.FBMN_CEO_DB_OPS_TOKEN)||
      !env.CEO_HYPERDRIVE?.connectionString||typeof env.CEO_RATE_LIMITER?.limit!=="function")
     return fail(503,"not_configured");
@@ -39,7 +47,7 @@ export function createCeoRehearsalWorker({createClient}){
     return fail(400,"invalid_operation");
   const op=operationById(payload.operation);
   if(!validOperationParams(op,payload.params))return fail(400,"invalid_operation");
-  try{const limited=await env.CEO_RATE_LIMITER.limit({key:"ceo-rehearsal"});if(limited?.success!==true)return fail(429,"rate_limited");}
+  try{const limited=await env.CEO_RATE_LIMITER.limit({key:target==="live"?"ceo-live":"ceo-rehearsal"});if(limited?.success!==true)return fail(429,"rate_limited");}
   catch{return fail(503,"not_configured");}
   let db,transaction=false;
   try{
@@ -51,10 +59,10 @@ export function createCeoRehearsalWorker({createClient}){
    await db.query("SET LOCAL lock_timeout = '1000ms'");
    const identity=await db.query("SELECT current_user AS role,current_database() AS db,session_user AS login");
    if(identity.rows.length!==1||identity.rows[0].role!=="fbmn_ceo_push_login"||
-      identity.rows[0].login!=="fbmn_ceo_push_login"||identity.rows[0].db!=="fbmn_rehearsal")
+      identity.rows[0].login!=="fbmn_ceo_push_login"||identity.rows[0].db!==database)
      throw Error("Wrong DB identity");
    const result=serializeOperationResult(op,await db.query(op.remoteSql,payload.params));
-   const body=JSON.stringify({ok:true,target:"rehearsal",operation:op.id,result});
+   const body=JSON.stringify({ok:true,target,operation:op.id,result});
    if(new TextEncoder().encode(body).length>LIMIT)throw Error("Oversized result");
    await db.query("COMMIT");transaction=false;
    return new Response(body,{status:200,headers});

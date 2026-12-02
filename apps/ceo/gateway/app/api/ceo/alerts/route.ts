@@ -14,7 +14,9 @@ export async function GET(request:Request){
  try{
   // Rehearsal forbids Resend credentials. Do not claim a mail scan lease
   // that cannot run, and read all four alert groups in one guarded operation.
-  if(ceoDbMode()==="hyperdrive-rehearsal"){
+  if(ceoDbMode()==="hyperdrive-rehearsal"||ceoDbMode()==="hyperdrive-vps"){
+   // Production must retain provider reconciliation; rehearsal must never call it.
+   if(ceoDbMode()==="hyperdrive-vps")await refreshMailIndexIfDue().catch(()=>{});
    return await withPushDb(async db=>{
     const result=await db.query(CEO_ALERTS_SNAPSHOT_SQL,[owner.subject]);
     if(result.rows.length!==1)throw Error("Invalid alert snapshot");

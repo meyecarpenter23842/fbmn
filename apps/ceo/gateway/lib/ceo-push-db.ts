@@ -1,7 +1,7 @@
 import "server-only";
 import {Pool} from "pg";
 import type {QueryResultRow} from "pg";
-import {ceoDbMode,createRehearsalCeoDb} from "./ceo-db-transport.mjs";
+import {ceoDbMode,createRehearsalCeoDb,createLiveCeoDb} from "./ceo-db-transport.mjs";
 
 export interface CeoDbClient {
  query<R extends QueryResultRow=QueryResultRow>(sql:string,values?:unknown[]):Promise<{rows:R[];rowCount:number|null}>;
@@ -9,7 +9,7 @@ export interface CeoDbClient {
 let pool:Pool|null=null;
 export function pushDbConfigured():boolean{
  const mode=ceoDbMode();
- if(mode==="hyperdrive-rehearsal")return true;
+ if(mode==="hyperdrive-rehearsal"||mode==="hyperdrive-vps")return true;
  if(mode!=="neon")return false;
  const url=process.env.FBMN_CEO_PUSH_DATABASE_URL||"";
  try{
@@ -21,8 +21,8 @@ export function pushDbConfigured():boolean{
 export async function withPushDb<T>(run:(db:CeoDbClient)=>Promise<T>):Promise<T>{
  if(!pushDbConfigured())throw new Error("push_not_configured");
  const mode=ceoDbMode();
- if(mode==="hyperdrive-rehearsal"){
-  const remote=createRehearsalCeoDb();
+ if(mode==="hyperdrive-rehearsal"||mode==="hyperdrive-vps"){
+  const remote=mode==="hyperdrive-vps"?createLiveCeoDb():createRehearsalCeoDb();
   return run({async query<R extends QueryResultRow=QueryResultRow>(sql:string,values?:unknown[]){
     const result=await remote.query(sql,values);
     return {rows:result.rows as R[],rowCount:result.rowCount};

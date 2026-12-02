@@ -34,10 +34,15 @@ export async function requireOwner(request?:Request,verifiedScope?:string):Promi
   if(mode==="hyperdrive-rehearsal"&&!rehearsal)return {status:503};
   const response=await fetch(rehearsal?.url??base+"/v1/admin/session",{
    cache:"no-store",redirect:"manual",headers:rehearsal?.headers??{Authorization:"Bearer "+jwt,Accept:"application/json"},
-   signal:AbortSignal.timeout(rehearsal?.timeoutMs??4500)});
+   signal:AbortSignal.timeout(rehearsal?.timeoutMs??(mode==="hyperdrive-vps"?20_000:4500))});
   if(response.status===401)return {status:401};
   if(response.status===403)return {status:403};
   if(response.status!==200)return {status:503};
+  // Prevent an Owner session against the other database during the switch.
+  // Existing legacy deployments may not yet emit the identity header.
+  const database=response.headers.get("X-FBMN-Database-Name");
+  if(mode==="hyperdrive-vps"&&database!=="fbmn_live")return {status:503};
+  if(mode==="neon"&&database!==null&&database!=="neondb")return {status:503};
   const data=await response.json() as {ok?:unknown;target?:unknown;application?:unknown;route?:unknown;data?:{role?:unknown;permissions?:unknown}};
   if(mode==="hyperdrive-rehearsal"&&(data?.ok!==true||data.target!=="rehearsal"||
     data.application!=="admin"||data.route!=="/v1/admin/ceo-session"||

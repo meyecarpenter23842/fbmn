@@ -1,6 +1,9 @@
 import {operationBySql,validOperationParams,hydrateOperationResult} from "./ceo-db-catalog.mjs";
 const TOKEN=/^[a-f0-9]{64}$/;
 const limit=512*1024;
+// Fixed trusted production Admin origin; do not send the CEO DB credential
+// to a configurable arbitrary hostname or a rehearsal Worker.
+const LIVE_ADMIN_ORIGIN="https://futurebook-mien-nam-admin-api-staging.fbmn-alibaba240185.workers.dev";
 function exactOrigin(raw,pattern){
  try{const u=new URL(raw||"");
   return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&
@@ -10,6 +13,16 @@ function exactOrigin(raw,pattern){
 export function ceoDbMode(env=process.env){
  const mode=env.FBMN_CEO_DB_TRANSPORT||"neon";
  if(mode==="neon")return "neon";
+ if(mode==="maintenance")return null;
+ if(mode==="hyperdrive-vps"){
+  // Keep the old Neon URL intact for controlled rollback, never use it in
+  // live VPS mode. Existing production provider credentials remain usable.
+  if(env.VERCEL_ENV!=="production"||
+     env.FBMN_ADMIN_API_BASE_URL?.replace(/\/$/,"")!==LIVE_ADMIN_ORIGIN||
+     !TOKEN.test(env.FBMN_CEO_DB_OPS_TOKEN||"")||
+     env.FBMN_CEO_ADMIN_REHEARSAL_TOKEN||env.FBMN_CEO_DB_OPS_URL)return null;
+  return mode;
+ }
  if(mode!=="hyperdrive-rehearsal")return null;
  // The production Gateway must never point at rehearsal. No live push/webhook,
  // OAuth completion or Ads mutation credentials in the rehearsal environment.
@@ -46,6 +59,13 @@ export function rehearsalCeoSessionRequest(jwt,env=process.env){
 export function createRehearsalCeoDb(env=process.env,fetcher=fetch){
  if(ceoDbMode(env)!=="hyperdrive-rehearsal")throw Error("push_not_configured");
  const origin=exactOrigin(env.FBMN_CEO_DB_OPS_URL,/^fbmn-ceo-db-rehearsal\.[a-z0-9-]+\.workers\.dev$/);
+ return createRemoteCeoDb(origin,env.FBMN_CEO_DB_OPS_TOKEN,"rehearsal",fetcher);
+}
+export function createLiveCeoDb(env=process.env,fetcher=fetch){
+ if(ceoDbMode(env)!=="hyperdrive-vps")throw Error("push_not_configured");
+ return createRemoteCeoDb(LIVE_ADMIN_ORIGIN,env.FBMN_CEO_DB_OPS_TOKEN,"live",fetcher);
+}
+function createRemoteCeoDb(origin,token,target,fetcher){
  return {async query(sql,values=[]){
    const op=operationBySql(sql);
    // BEGIN/COMMIT/ROLLBACK, advisory locks, and any unreviewed SQL fail BEFORE
@@ -58,7 +78,7 @@ export function createRehearsalCeoDb(env=process.env,fetcher=fetch){
    try{
     response=await fetcher(origin+"/v1/ceo/db",{
       method:"POST",cache:"no-store",redirect:"error",
-      headers:{Authorization:"Bearer "+env.FBMN_CEO_DB_OPS_TOKEN,"Content-Type":"application/json",Accept:"application/json"},
+      headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"application/json"},
       body,signal:AbortSignal.timeout(18000)
     });
    }catch{throw Error("ceo_db_unavailable");}
@@ -68,7 +88,7 @@ export function createRehearsalCeoDb(env=process.env,fetcher=fetch){
    if(new TextEncoder().encode(raw).length>limit)throw Error("ceo_db_unavailable");
    let value;
    try{value=JSON.parse(raw);}catch{throw Error("ceo_db_unavailable");}
-   if(value?.target!=="rehearsal"||value.operation!==op.id||value.ok!==true)
+   if(value?.target!==target||value.operation!==op.id||value.ok!==true)
      throw Error("ceo_db_unavailable");
    return hydrateOperationResult(op,value.result);
  }};
