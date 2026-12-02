@@ -9,8 +9,10 @@ test("L05 P5 public Worker uses only dedicated restricted Hyperdrive and never a
   assert.equal(config.workers_dev, true, "Website production SSR uses this public workers.dev hostname; the public API remains origin-gated and least-privilege");
   assert.equal(config.vars.PUBLIC_P5_ENABLED, "true");
   assert.equal(config.vars.EXPECTED_DB_ROLE, "fbmn_p5_public_login");
+  assert.equal(config.vars.EXPECTED_DB_NAME,"fbmn_live");
+  assert.equal(config.preview_urls,false);
   assert.deepEqual(config.hyperdrive, [{
-    binding: "HYPERDRIVE", id: "a41b7ba00cbe4bf6b6485dee613f0a77",
+    binding: "HYPERDRIVE", id: "69bb17ecf6d341e6821c01da6d77fe24",
   }]);
   assert.ok(config.vars.PUBLIC_ALLOWED_ORIGINS.includes("https://fbmn-web.vercel.app"));
   assert.ok(config.r2_buckets.some(x => x.binding === "PUBLIC_MEDIA_R2" && x.bucket_name === "fbmn"));

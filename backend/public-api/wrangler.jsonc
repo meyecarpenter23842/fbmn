@@ -6,10 +6,11 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "preview_urls": false,
   "vars": {
     "PUBLIC_ALLOWED_ORIGINS": "https://fbmn-web.vercel.app,https://fbmn.vn,https://www.fbmn.vn,https://fbmn.com.vn,https://www.fbmn.com.vn",
     "EXPECTED_DB_ROLE": "fbmn_p5_public_login",
-    "EXPECTED_DB_NAME": "neondb",
+    "EXPECTED_DB_NAME": "fbmn_live",
     "PUBLIC_P5_ENABLED": "true",
     "PUBLIC_CMS_ENABLED": "true",
     "PUBLIC_DL4_ENABLED": "true",
@@ -21,7 +22,7 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "a41b7ba00cbe4bf6b6485dee613f0a77"
+      "id": "69bb17ecf6d341e6821c01da6d77fe24"
     }
   ],
   "r2_buckets": [

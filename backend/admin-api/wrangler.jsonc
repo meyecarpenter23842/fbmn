@@ -1,5 +1,6 @@
-// ADM-01 #11 — staging Worker only. Bound to RESTRICTED Neon staging role,
-// never production/public Hyperdrive. API token verification remains fail-closed;
+// VPS cutover release config — existing Admin origin and restricted role.
+// Deploy ONLY as part of the coordinated, Owner-approved production cutover.
+// Keep Neon Auth unchanged; API token verification remains fail-closed;
 // issuer is the Auth HOST ORIGIN per Neon Functions authentication guide;
 // NEON_AUTH_AUDIENCE is the branch Auth URL used to PIN the JWKS location;
 // it is NOT an assumed JWT aud claim. Neon Managed JWT verifier requires
@@ -13,10 +14,11 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "preview_urls": false,
   "triggers": {"crons": ["*/5 * * * *"]},
   "vars": {
     "EXPECTED_ADMIN_DB_ROLE": "fbmn_admin_http_staging",
-    "EXPECTED_DB_NAME": "neondb",
+    "EXPECTED_DB_NAME": "fbmn_live",
     "ADMIN_CMS_PUBLIC_READY": "true",
     "ADMIN_ALLOWED_ORIGINS": "https://fbmn-admin-g19nfukpu-alibaba240185.vercel.app,https://fbmn-admin.vercel.app",
     "NEON_AUTH_JWKS_URL": "https://ep-old-moon-b5lq2yse.neonauth.c-7.us-east-2.aws.neon.tech/neondb/auth/.well-known/jwks.json",
@@ -31,7 +33,11 @@
   "hyperdrive": [
     {
       "binding": "ADMIN_HYPERDRIVE",
-      "id": "fb85a0f952de42f4a21cd8e3c7a9bf8b"
+      "id": "424c1a1470184416821817fc74d742f7"
+    },
+    {
+      "binding": "CEO_HYPERDRIVE",
+      "id": "ce187373580a4577ad65604dc4aa9bc0"
     }
   ],
   "ratelimits": [
@@ -40,6 +46,14 @@
       "namespace_id": "20261030",
       "simple": {
         "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "CEO_RATE_LIMITER",
+      "namespace_id": "2026120201",
+      "simple": {
+        "limit": 100,
         "period": 60
       }
     }

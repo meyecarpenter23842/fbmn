@@ -68,7 +68,7 @@ test("Public smoke reads only approved routes in read-only transaction and retur
  const bad=fixture("public",{body:{data:{categories:[{}],products:[{variants:[{sku:"001",price:{kind:"net",currency:"VND",amountVnd:1}}]}]},pagination:{total:1}}});
  assert.equal((await bad.run("/v1/public/catalog")).status,503);
 });
-test("rehearsal templates have no routes, cron, R2, provider or production binding",()=>{
+test("retired HTTP rehearsal templates have no routes, cron, R2, provider or any database binding",()=>{
  for(const target of ["admin","public"]){
   const config=JSON.parse(readFileSync(new URL("../backend/"+target+"-api/wrangler.http-rehearsal.jsonc",import.meta.url),"utf8")
    .split("\n").filter(s=>!s.trimStart().startsWith("//")).join("\n"));
@@ -76,8 +76,7 @@ test("rehearsal templates have no routes, cron, R2, provider or production bindi
   assert.equal(config.main,"./http-rehearsal-entry.mjs");
   assert.equal(Object.hasOwn(config,"vars"),false,"Auth URLs must be injected after a fresh live production lookup");
   for(const k of ["routes","triggers","r2_buckets","services","queues"])assert.equal(Object.hasOwn(config,k),false);
-  if(target==="admin")assert.deepEqual(config.hyperdrive,[{binding:"ADMIN_HYPERDRIVE",id:"424c1a1470184416821817fc74d742f7"}]);
-  else assert.equal(Object.hasOwn(config,"hyperdrive"),false);
+  assert.equal(Object.hasOwn(config,"hyperdrive"),false);
  }
 });
 

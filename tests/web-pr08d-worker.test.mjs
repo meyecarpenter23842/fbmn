@@ -88,5 +88,6 @@ test("staging Worker binds the dedicated public read-only Hyperdrive, never B2B"
  assert.notEqual(config.hyperdrive[0].id,"680f8ad608b845039dcb889240ace3d2");
  assert.equal(config.ratelimits[0].name,"RATE_LIMITER");
  assert.equal(config.vars.EXPECTED_DB_ROLE,"fbmn_p5_public_login");
- assert.equal(config.hyperdrive[0].id,"a41b7ba00cbe4bf6b6485dee613f0a77");
+ assert.equal(config.hyperdrive[0].id,"69bb17ecf6d341e6821c01da6d77fe24");
+ assert.equal(config.vars.EXPECTED_DB_NAME,"fbmn_live");
 });

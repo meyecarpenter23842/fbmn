@@ -1,4 +1,6 @@
-// Compile-only until a dedicated Public rehearsal Hyperdrive is provisioned and reviewed.
+// Retired HTTP/CEO rehearsal binding. Compile-only; no live database ID.
+// Do not redeploy with historical rehearsal IDs: they now target fbmn_live.
+// A future rehearsal requires its own independently approved fbmn_rehearsal configuration.
 {
   "name": "fbmn-public-http-rehearsal",
   "main": "./http-rehearsal-entry.mjs",

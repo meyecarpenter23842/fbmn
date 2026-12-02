@@ -1,4 +1,6 @@
-// Compile-only. No Auth URL defaults; inject freshly verified bindings at reviewed handoff.
+// Retired HTTP/CEO rehearsal binding. Compile-only; no live database ID.
+// Do not redeploy with historical rehearsal IDs: they now target fbmn_live.
+// A future rehearsal requires its own independently approved fbmn_rehearsal configuration.
 {
   "name": "fbmn-admin-http-rehearsal",
   "main": "./http-rehearsal-entry.mjs",
@@ -8,12 +10,6 @@
   ],
   "workers_dev": false,
   "preview_urls": false,
-  "hyperdrive": [
-    {
-      "binding": "ADMIN_HYPERDRIVE",
-      "id": "424c1a1470184416821817fc74d742f7"
-    }
-  ],
   "ratelimits": [
     {
       "name": "ADMIN_RATE_LIMITER",

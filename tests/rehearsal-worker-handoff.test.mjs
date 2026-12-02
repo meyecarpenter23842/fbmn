@@ -5,18 +5,18 @@ import {readFileSync} from "node:fs";
 const read = name => readFileSync(new URL("../"+name,import.meta.url),"utf8");
 const config = name => JSON.parse(read("backend/admin-api/wrangler."+name+"-rehearsal.jsonc")
   .split("\n").filter(line=>!line.trimStart().startsWith("//")).join("\n"));
-test("rehearsal Worker templates bind only their dedicated database and have no public routes",()=>{
-  for (const [target,name,binding,id] of [
-    ["ceo","fbmn-ceo-db-rehearsal","CEO_HYPERDRIVE","ce187373580a4577ad65604dc4aa9bc0"],
-    ["ops","fbmn-db-ops-rehearsal","OPS_HYPERDRIVE","c315e8bae94a4869acfbe4f49946b498"],
-  ]) {
+test("retired CEO rehearsal has no live database binding; isolated read-only OPS remains rehearsal-only",()=>{
+  for(const [target,name] of [["ceo","fbmn-ceo-db-rehearsal"],["ops","fbmn-db-ops-rehearsal"]]){
     const c=config(target);
     assert.equal(c.name,name);
-    assert.deepEqual(c.hyperdrive,[{binding,id}]);
     assert.equal(c.workers_dev,false);
     assert.equal(c.preview_urls,false);
     assert.deepEqual(c.compatibility_flags,["nodejs_compat"]);
-    assert.deepEqual(Object.keys(c).sort(),["name","main","compatibility_date","compatibility_flags","workers_dev","preview_urls","hyperdrive","ratelimits"].sort());
+    if(target==="ceo")assert.equal(Object.hasOwn(c,"hyperdrive"),false);
+    else assert.deepEqual(c.hyperdrive,[{binding:"OPS_HYPERDRIVE",id:"c315e8bae94a4869acfbe4f49946b498"}]);
+    const keys=["name","main","compatibility_date","compatibility_flags","workers_dev","preview_urls","ratelimits"];
+    if(target==="ops")keys.push("hyperdrive");
+    assert.deepEqual(Object.keys(c).sort(),keys.sort());
   }
 });
 test("bundle handoff is limited to same-repo PR 132 exact head tree and does not deploy",()=>{

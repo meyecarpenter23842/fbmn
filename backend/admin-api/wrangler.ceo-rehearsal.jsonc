@@ -1,12 +1,23 @@
-// Owner-approved isolated rehearsal binding. No routes or public URL by default.
-// Deployment requires exact-head CI/Codex and separate live rehearsal verification.
+// Retired HTTP/CEO rehearsal binding. Compile-only; no live database ID.
+// Do not redeploy with historical rehearsal IDs: they now target fbmn_live.
+// A future rehearsal requires its own independently approved fbmn_rehearsal configuration.
 {
-  "name":"fbmn-ceo-db-rehearsal",
-  "main":"./ceo-db-rehearsal-entry.mjs",
-  "compatibility_date":"2026-10-29",
-  "compatibility_flags":["nodejs_compat"],
-  "workers_dev":false,
-  "preview_urls":false,
-  "hyperdrive":[{"binding":"CEO_HYPERDRIVE","id":"ce187373580a4577ad65604dc4aa9bc0"}],
-  "ratelimits":[{"name":"CEO_RATE_LIMITER","namespace_id":"2026120102","simple":{"limit":100,"period":60}}]
+  "name": "fbmn-ceo-db-rehearsal",
+  "main": "./ceo-db-rehearsal-entry.mjs",
+  "compatibility_date": "2026-10-29",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "ratelimits": [
+    {
+      "name": "CEO_RATE_LIMITER",
+      "namespace_id": "2026120102",
+      "simple": {
+        "limit": 100,
+        "period": 60
+      }
+    }
+  ]
 }

@@ -97,7 +97,7 @@ test("shared Admin/Public identity guard rejects wrong DB and login, maintenance
 test("cutover implementation remains dormant: checked-in config pins Neon, production route and Owner session reject mixed targets",()=>{
  const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
  for(const app of ["admin-api","public-api"]){
-  assert.match(read("backend/"+app+"/wrangler.jsonc"),/"EXPECTED_DB_NAME": "neondb"/);
+  assert.match(read("backend/"+app+"/wrangler.jsonc"),/"EXPECTED_DB_NAME": "fbmn_live"/);
   assert.match(read("backend/"+app+"/staging-worker.mjs"),/assertDatabaseIdentity\(client,env\.EXPECTED_/);
   assert.match(read("backend/"+app+"/staging-worker.mjs"),/!configuredDatabase\(env\.EXPECTED_DB_NAME,rehearsal\)/);
  }
@@ -166,4 +166,25 @@ test("cross-version chatbot and scheduled dispatcher contracts reject legacy cal
  assert.ok(guard>dispatch.indexOf('if(!constantSecret(request.headers.get("authorization")'));
  assert.ok(guard<dispatch.indexOf("webpush.setVapidDetails("));
  assert.ok(guard<dispatch.indexOf("return await withPushDb("));
+});
+
+
+test("cutover config uses exactly the verified live Hyperdrives, distinct role bindings, and no retired rehearsal binding",()=>{
+ const config=p=>JSON.parse(readFileSync(new URL("../backend/"+p,import.meta.url),"utf8").split("\n").filter(x=>!x.trimStart().startsWith("//")).join("\n"));
+ const admin=config("admin-api/wrangler.jsonc"),pub=config("public-api/wrangler.jsonc");
+ assert.equal(admin.name,"futurebook-mien-nam-admin-api-staging");
+ assert.equal(pub.name,"futurebook-mien-nam-public-api-staging");
+ assert.equal(admin.vars.EXPECTED_DB_NAME,"fbmn_live");
+ assert.equal(pub.vars.EXPECTED_DB_NAME,"fbmn_live");
+ assert.equal(admin.vars.EXPECTED_ADMIN_DB_ROLE,"fbmn_admin_http_staging");
+ assert.equal(pub.vars.EXPECTED_DB_ROLE,"fbmn_p5_public_login");
+ assert.deepEqual(admin.hyperdrive,[{binding:"ADMIN_HYPERDRIVE",id:"424c1a1470184416821817fc74d742f7"},{binding:"CEO_HYPERDRIVE",id:"ce187373580a4577ad65604dc4aa9bc0"}]);
+ assert.deepEqual(pub.hyperdrive,[{binding:"HYPERDRIVE",id:"69bb17ecf6d341e6821c01da6d77fe24"}]);
+ assert.equal(admin.preview_urls,false);assert.equal(pub.preview_urls,false);
+ assert.equal(admin.workers_dev,true);assert.equal(pub.workers_dev,true);
+ assert.ok(admin.ratelimits.some(x=>x.name==="CEO_RATE_LIMITER"&&x.namespace_id==="2026120201"&&x.simple.limit===100&&x.simple.period===60));
+ assert.deepEqual(pub.services,[{binding:"CHATBOT_GATEWAY",service:admin.name,entrypoint:"ChatbotGateway"}]);
+ assert.deepEqual(admin.triggers,{crons:["*/5 * * * *"]});
+ for(const p of ["admin-api/wrangler.http-rehearsal.jsonc","admin-api/wrangler.ceo-rehearsal.jsonc","public-api/wrangler.http-rehearsal.jsonc"]){const retired=config(p);assert.equal(retired.workers_dev,false);assert.equal(retired.preview_urls,false);assert.equal(Object.hasOwn(retired,"hyperdrive"),false);}
+ assert.deepEqual(config("admin-api/wrangler.ops-rehearsal.jsonc").hyperdrive,[{binding:"OPS_HYPERDRIVE",id:"c315e8bae94a4869acfbe4f49946b498"}]);
 });
