@@ -377,6 +377,48 @@ jobs:
           test "$(reader_psql -qAt -c "SELECT has_table_privilege('fbmn_vps_auth_reader','neon_auth.\"user\"','SELECT')")" = f
           test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_attribute WHERE attrelid='neon_auth.\"user\"'::regclass AND attnum>0 AND NOT attisdropped AND has_column_privilege('fbmn_vps_auth_reader',attrelid,attnum,'SELECT')")" = 4
           echo 'Neon Auth source reader exact SQL runtime and negative ACL tests PASS (no network)'
+          # Exact manifest runtime tests, disposable PostgreSQL only.
+          bash -n backend/postgresql/backup/backup-live.sh
+          docker exec "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE fbmn_live TEMPLATE template0'
+          manifest_psql() {
+            docker exec -i "$name" psql -X -qAt -F '|' -U postgres -v ON_ERROR_STOP=1 -d fbmn_live "$@"
+          }
+          if manifest_psql < backend/postgresql/capture-business-manifest.sql > "$output" 2>&1; then
+            echo 'Empty manifest accepted'; exit 1
+          fi
+          grep -Fq 'Unexpected business object inventory' "$output"
+          manifest_psql <<'SQL'
+          DO $
+          DECLARE item record; i integer;
+          BEGIN
+            FOR item IN SELECT * FROM (VALUES
+              ('fbmn_admin',8,3,0),('fbmn_catalog',9,3,0),
+              ('fbmn_catalog_private',46,14,0),('fbmn_public',8,0,23),('futurebook',13,0,0)
+            ) AS e(s,t,q,v) LOOP
+              EXECUTE format('CREATE SCHEMA %I',item.s);
+              FOR i IN 1..item.t LOOP EXECUTE format('CREATE TABLE %I.t%s(id integer, note text)',item.s,i); END LOOP;
+              FOR i IN 1..item.q LOOP EXECUTE format('CREATE SEQUENCE %I.s%s',item.s,i); END LOOP;
+              FOR i IN 1..item.v LOOP EXECUTE format('CREATE VIEW %I.v%s AS SELECT * FROM %I.t1',item.s,i,item.s); END LOOP;
+            END LOOP;
+          END $;
+          INSERT INTO fbmn_admin.t1 VALUES(2,'b'),(1,'a'),(1,'a');
+          SQL
+          before_manifest=$(mktemp); after_manifest=$(mktemp)
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$before_manifest"
+          test "$(grep -c '^OBJECT|' "$before_manifest")" = 104
+          test "$(grep -c '^SCHEMA|' "$before_manifest")" = 5
+          test "$(wc -l < "$before_manifest")" = 109
+          # Same multiset despite insertion order; duplicate count is significant.
+          manifest_psql -c "TRUNCATE fbmn_admin.t1; INSERT INTO fbmn_admin.t1 VALUES(1,'a'),(2,'b'),(1,'a')"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          cmp -s "$before_manifest" "$after_manifest"
+          manifest_psql -c "DELETE FROM fbmn_admin.t1; INSERT INTO fbmn_admin.t1 VALUES(1,'a'),(2,'b'); SELECT nextval('fbmn_catalog.s1')"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          test "$(grep '^SCHEMA|fbmn_admin|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_admin|' "$after_manifest")"
+          test "$(grep '^SCHEMA|fbmn_catalog|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_catalog|' "$after_manifest")"
+          test "$(grep '^SCHEMA|futurebook|' "$before_manifest")" = "$(grep '^SCHEMA|futurebook|' "$after_manifest")"
+          rm -f "$before_manifest" "$after_manifest"
+          echo 'Live business manifest runtime tests PASS (104 objects; row multiset and sequence drift)'
       - name: Build Next.js
         run: npm run build
         env:
