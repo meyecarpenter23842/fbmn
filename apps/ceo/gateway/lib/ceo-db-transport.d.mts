@@ -3,4 +3,4 @@ export function createRehearsalCeoDb(env?:Record<string,string|undefined>,fetche
  query(sql:string,values?:unknown[]):Promise<{rows:Record<string,unknown>[];rowCount:number|null}>;
 };
 
-export function rehearsalCeoSessionRequest(jwt:string,env?:Record<string,string|undefined>):{url:string;headers:Record<string,string>}|null;
+export function rehearsalCeoSessionRequest(jwt:string,env?:Record<string,string|undefined>):{url:string;timeoutMs:number;headers:Record<string,string>}|null;

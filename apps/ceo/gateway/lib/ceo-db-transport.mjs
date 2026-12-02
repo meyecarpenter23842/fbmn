@@ -37,7 +37,10 @@ export function rehearsalCeoSessionRequest(jwt,env=process.env){
  if(ceoDbMode(env)!=="hyperdrive-rehearsal"||typeof jwt!=="string"||
     jwt.length>12000||!(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).test(jwt))return null;
  const origin=exactOrigin(env.FBMN_ADMIN_API_BASE_URL,/^fbmn-admin-http-rehearsal\.[a-z0-9-]+\.workers\.dev$/);
- return {url:origin+"/v1/admin/ceo-session",headers:{Authorization:"Bearer "+jwt,Accept:"application/json",
+ // VPS rehearsal crosses Workers, Hyperdrive and PostgreSQL, including cold
+ // connections and multiple sequential bounded DB calls. Keep a finite outer
+ // deadline without increasing the existing production authentication budget.
+ return {url:origin+"/v1/admin/ceo-session",timeoutMs:20_000,headers:{Authorization:"Bearer "+jwt,Accept:"application/json",
   "X-FBMN-Rehearsal-Token":env.FBMN_CEO_ADMIN_REHEARSAL_TOKEN}};
 }
 export function createRehearsalCeoDb(env=process.env,fetcher=fetch){

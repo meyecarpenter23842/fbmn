@@ -34,7 +34,7 @@ export async function requireOwner(request?:Request,verifiedScope?:string):Promi
   if(mode==="hyperdrive-rehearsal"&&!rehearsal)return {status:503};
   const response=await fetch(rehearsal?.url??base+"/v1/admin/session",{
    cache:"no-store",redirect:"manual",headers:rehearsal?.headers??{Authorization:"Bearer "+jwt,Accept:"application/json"},
-   signal:AbortSignal.timeout(4500)});
+   signal:AbortSignal.timeout(rehearsal?.timeoutMs??4500)});
   if(response.status===401)return {status:401};
   if(response.status===403)return {status:403};
   if(response.status!==200)return {status:503};

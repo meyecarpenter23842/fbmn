@@ -100,13 +100,14 @@ test("all current CEO server database call sites are accounted for; no new raw-S
 });
 
 test("CEO gate targets only the same-account protected rehearsal Admin endpoint with real JWT and separate token",()=>{
- assert.deepEqual(rehearsalCeoSessionRequest("a.b.c",env),{url:env.FBMN_ADMIN_API_BASE_URL+"/v1/admin/ceo-session",headers:{Authorization:"Bearer a.b.c",Accept:"application/json","X-FBMN-Rehearsal-Token":"b".repeat(64)}});
+ assert.deepEqual(rehearsalCeoSessionRequest("a.b.c",env),{url:env.FBMN_ADMIN_API_BASE_URL+"/v1/admin/ceo-session",timeoutMs:20_000,headers:{Authorization:"Bearer a.b.c",Accept:"application/json","X-FBMN-Rehearsal-Token":"b".repeat(64)}});
  for(const invalid of [{VERCEL_ENV:"production"},{FBMN_CEO_DB_TRANSPORT:"neon"},{FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-http-rehearsal.other.workers.dev"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:""},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:token}]){
   assert.equal(rehearsalCeoSessionRequest("a.b.c",{...env,...invalid}),null);
  }
  assert.equal(rehearsalCeoSessionRequest("invalid",env),null);
  const gate=readFileSync(new URL("../apps/ceo/gateway/lib/owner-gate.ts",import.meta.url),"utf8");
  assert.match(gate,/rehearsalCeoSessionRequest\(jwt\)/);
+ assert.match(gate,/AbortSignal\.timeout\(rehearsal\?\.timeoutMs\?\?4500\)/);
  assert.match(gate,/data\.route!=="\/v1\/admin\/ceo-session"/);
  assert.match(gate,/canAccessCeo\(role,permissions,scope\)/);
 });
