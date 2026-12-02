@@ -126,3 +126,37 @@ test("constraint drift diagnostics compare individual source objects and run rea
  assert.equal(rows.filter(line=>line.startsWith(" ('fbmn_catalog_private',")).length,597);
  assert.equal(new Set(rows).size,691);
 });
+
+
+test("VPS mutation verifier is socket-only, exact PG/DB and rollback-only, with independent real fixtures",()=>{
+ const s=readFileSync(new URL("../backend/postgresql/verify-rehearsal-mutations.sql",import.meta.url),"utf8");
+ assert.match(s,/\\set ON_ERROR_STOP on/);
+ assert.match(s,/current_database\(\)<>'fbmn_rehearsal'/);
+ assert.match(s,/session_user<>'postgres'/);
+ assert.match(s,/inet_client_addr\(\) IS NOT NULL/);
+ assert.match(s,/current_setting\('server_version_num'\)::int<>180007/);
+ assert.ok(s.indexOf("\\ir verify-rehearsal-schema-fingerprint.sql")<s.indexOf("\\ir verify-rehearsal-neon-auth.sql"));
+ assert.ok(s.indexOf("\\ir verify-rehearsal-neon-auth.sql")<s.indexOf("LOCK TABLE"));
+ assert.match(s,/SET LOCAL lock_timeout='1000ms'/);
+ assert.match(s,/SET LOCAL ROLE fbmn_admin_http_staging/);
+ assert.match(s,/SET LOCAL ROLE neondb_owner/);
+ assert.match(s,/u\.id::text IS DISTINCT FROM v_staff/);
+ assert.match(s,/NOT EXISTS\(SELECT 1 FROM futurebook\.user_access/);
+ assert.match(s,/r\.status IN \('pending','approved','active'\)/);
+ assert.match(s,/SQLSTATE '40001'/);
+ assert.match(s,/SQLSTATE '42501'/);
+ assert.match(s,/SQLERRM<>'Requester cannot approve own request'/);
+ assert.match(s,/SQLERRM<>'A separate approved customer request is required'/);
+ assert.match(s,/v_until IS DISTINCT FROM now\(\)\+interval '30 minutes'/);
+ assert.match(s,/ROLLBACK;\s*-- The only allowed non-transactional side effect/);
+ assert.match(s,/\\gset before_/);
+ assert.match(s,/\\gset after_/);
+ assert.match(s,/:'before_fingerprint'=:'after_fingerprint' AS rollback_same/);
+ assert.match(s,/Mutation acceptance incomplete/);
+ assert.doesNotMatch(s,/^\s*COMMIT\s*;/mi);
+ assert.doesNotMatch(s,/\b(?:ALTER ROLE|GRANT |REVOKE |setval\(|CREATE ROLE|DROP TABLE)\b/i);
+ // The identical fingerprint expression must be used before and after rollback.
+ const fingerprints=[...s.matchAll(/SELECT md5\(concat_ws\('\|',[\s\S]*?\)\) AS fingerprint/g)].map(m=>m[0]);
+ assert.equal(fingerprints.length,2);
+ assert.equal(fingerprints[0],fingerprints[1]);
+});
