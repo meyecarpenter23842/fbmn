@@ -177,8 +177,23 @@ def main():
     need(isinstance(body, dict) and body.get("error", {}).get("code") == "invalid_query",
          "seo-invalid: error contract")
     print(f"seo-invalid: HTTP {status} PASS")
+    product_policies = [
+        {slug: item for (kind, slug), item in m.items() if kind == "product"}
+        for m in maps
+    ]
+    need(product_policies[0] == product_policies[1],
+         "product SEO policy drift between content sources")
+    policies = product_policies[0]
     seen = set()
     rechecked = 0
+    redirected = 0
+    direct = 0
+
+    def check_product(slug, label):
+        if slug not in seen:
+            canonical_product(slug, label, maps)
+            seen.add(slug)
+
     for i, alias in enumerate(CUTOVER_ALIASES, 1):
         label = f"cutover-alias-{i}"
         rows = products("slug=" + quote(alias, safe=""), label, allow_missing=True)
@@ -187,30 +202,60 @@ def main():
             continue
         need(len(rows) == 1 and isinstance(rows[0], dict), label + ": ambiguous alias")
         slug = rows[0].get("slug")
-        need(isinstance(slug, str) and SLUG.fullmatch(slug) and slug != alias,
-             label + ": invalid canonical slug")
-        target = WEB + "/san-pham/" + quote(slug, safe="")
-        url = WEB + "/san-pham/" + alias
-        status, headers, _ = request(url, label, (301, 308), accept="text/html")
-        need(urljoin(url, headers.get("Location", "")) == target, label + ": redirect target")
-        print(f"{label}: HTTP {status}, permanent redirect PASS")
-        if slug not in seen:
-            canonical_product(slug, label + "-canonical", maps)
-            seen.add(slug)
+        need(isinstance(slug, str) and SLUG.fullmatch(slug), label + ": invalid canonical slug")
+        if slug == alias:
+            # Some sku-* URLs are the currently published canonical slug,
+            # rather than an alias requiring a redirect.
+            check_product(slug, label + "-direct")
+            direct += 1
+        else:
+            target = WEB + "/san-pham/" + quote(slug, safe="")
+            url = WEB + "/san-pham/" + alias
+            status, headers, _ = request(url, label, (301, 308), accept="text/html")
+            need(urljoin(url, headers.get("Location", "")) == target, label + ": redirect target")
+            print(f"{label}: HTTP {status}, permanent redirect PASS")
+            check_product(slug, label + "-canonical")
+            redirected += 1
         rechecked += 1
-    # Continue to sample live published products even if historical aliases retire.
+
+    # Cover each available override mode even if the affected URLs already
+    # fill the ordinary two-page sample. Prefer custom text overrides over
+    # custom entries without text; an empty policy feed is not a policy test.
+    covered = {}
+    for mode in ("noindex", "custom"):
+        candidates = sorted(
+            (slug for slug, item in policies.items() if item["mode"] == mode),
+            key=lambda slug: (
+                -int(mode == "custom" and any(
+                    policies[slug].get(key, "").strip() for key in ("title", "description")
+                )),
+                slug,
+            ),
+        )
+        if not candidates:
+            covered[mode] = 0
+            print("product-policy-" + mode + ": no published policy; not applicable")
+            continue
+        # Always sample the preferred candidate. No arbitrary product may
+        # substitute for a published override that actually exists.
+        slug = candidates[0]
+        check_product(slug, "product-policy-" + mode)
+        covered[mode] = 1
+        print("product-policy-" + mode + ": live page verified")
+
+    # Fill only the remaining general sample slots with arbitrary products.
     if len(seen) < 2:
         for row in products("limit=20", "public-products"):
             need(isinstance(row, dict), "public-products: invalid entry")
             slug = row.get("slug")
             need(isinstance(slug, str) and SLUG.fullmatch(slug), "public-products: invalid slug")
-            if slug not in seen:
-                canonical_product(slug, f"public-product-{len(seen) + 1}", maps)
-                seen.add(slug)
+            check_product(slug, f"public-product-{len(seen) + 1}")
             if len(seen) >= 2:
                 break
     need(len(seen) >= 2, "insufficient published products for two-page metadata acceptance")
-    print(f"FBMN_LIVE_SEO_PASS aliases_rechecked={rechecked} canonical_pages={len(seen)}")
+    print(f"FBMN_LIVE_SEO_PASS aliases_rechecked={rechecked} "
+          f"direct={direct} redirected={redirected} canonical_pages={len(seen)} "
+          f"noindex_checked={covered['noindex']} custom_checked={covered['custom']}")
 
 
 if __name__ == "__main__":

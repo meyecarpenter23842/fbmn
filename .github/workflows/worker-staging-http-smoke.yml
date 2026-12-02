@@ -3,10 +3,10 @@ name: Staging Worker live HTTP smoke
 on:
   pull_request:
     branches: [main]
-    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml, scripts/check-cutover-seo-live.py]
+    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml, scripts/check-cutover-seo-live.py, scripts/test-check-cutover-seo-live.py]
   push:
     branches: [main]
-    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml, scripts/check-cutover-seo-live.py]
+    paths: [backend/public-api/**, .github/workflows/worker-staging-http-smoke.yml, scripts/check-cutover-seo-live.py, scripts/test-check-cutover-seo-live.py]
   workflow_dispatch:
 
 permissions:
@@ -48,5 +48,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Test SEO probe selection offline
+        run: python3 scripts/test-check-cutover-seo-live.py
       - name: Verify live SEO API and product metadata without secrets
         run: python3 scripts/check-cutover-seo-live.py
