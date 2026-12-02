@@ -32,6 +32,8 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Reject independent releases during database cutover
+        run: node scripts/assert-db-release-alignment.mjs --phase-only
       - name: Validate owner, latest merged PR, green main CI and Codex review
         id: gate
         run: node scripts/authorize-admin-production.mjs
@@ -96,6 +98,13 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: vercel build --prod
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs admin
       - name: Stage Admin production without promoting domain yet
         id: staged
         env:
@@ -120,6 +129,13 @@ jobs:
             if(!r.ok||(await r.json()).object?.sha!==process.env.APPROVED_SHA)
               throw new Error("main advanced: refusing to promote stale deployment");
           '
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs admin
       - name: Promote staged Admin to production alias
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
