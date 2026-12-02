@@ -9,6 +9,8 @@ on:
       - "docs/web-dl12c-ceo-push.md"
       - ".github/workflows/dl12a-ceo.yml"
       - ".github/workflows/dl12d-ceo-deploy.yml"
+      - ".github/workflows/db-cutover-stage.yml"
+      - "scripts/prepare-db-cutover-release.mjs"
 permissions:
   contents: read
 jobs:

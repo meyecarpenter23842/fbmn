@@ -5,6 +5,9 @@ const valid={repo:"meyecarpenter23842/fbmn",issue:"72",actor:"alibaba240185",com
 test("Owner can deploy CEO only from Issue 72 with exact comment",()=>{
  assert.equal(approveCommand(valid),"production");
  assert.equal(approveCommand({...valid,command:"/deploy ceo preview"}),"preview");
+ assert.equal(approveCommand({...valid,command:"/stage db cutover"}),"production");
+ assert.throws(()=>approveCommand({...valid,actor:"stranger",command:"/stage db cutover"}));
+ assert.throws(()=>approveCommand({...valid,pr:true,command:"/stage db cutover"}));
  for(const p of [{issue:"71"},{actor:"stranger"},{pr:true},{command:"/deploy admin production"},
    {command:"/deploy ceo production\n"},{repo:"alibaba240185/fbmn"}])
   assert.throws(()=>approveCommand({...valid,...p}));

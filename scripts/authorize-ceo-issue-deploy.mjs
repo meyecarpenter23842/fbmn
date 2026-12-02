@@ -3,7 +3,7 @@ import {appendFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
 const DEV="meyecarpenter23842/fbmn",UPSTREAM="alibaba240185/fbmn";
-const COMMANDS=new Map([["/deploy ceo preview","preview"],["/deploy ceo production","production"]]);
+const COMMANDS=new Map([["/deploy ceo preview","preview"],["/deploy ceo production","production"],["/stage db cutover","production"]]);
 const OWNERS=new Set(["meyecarpenter23842","alibaba240185"]);
 const JOBS=["quality","Build isolated public API Worker (dry run only)",
 "Build independent Admin frontend (dry run only)","Bundle Admin Worker (dry run only)","flutter","gateway"];
@@ -22,6 +22,7 @@ export function checksGreen(runs,names=JOBS){
 export function needsCeoBuildChecks(filenames){
  return (filenames||[]).some(p=>p.startsWith("apps/ceo/")||
   [".github/workflows/dl12a-ceo.yml",".github/workflows/dl12d-ceo-deploy.yml",
+   ".github/workflows/db-cutover-stage.yml",
    "docs/web-dl12a-ceo-flutter.md","docs/web-dl12d-ceo-vercel.md"].includes(p));
 }
 export function ownerSyncProof(comments,devSha,treeSha){
