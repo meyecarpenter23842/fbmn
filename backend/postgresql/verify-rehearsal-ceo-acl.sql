@@ -1,24 +1,50 @@
 -- Read-only verification of the existing NOLOGIN CEO role against live Neon ACL inventory.
 -- Run as local postgres against fbmn_rehearsal before enabling LOGIN.
--- Does not alter ACLs, credentials, source data or database connections.
+-- For a previously enabled rehearsal login, explicitly pass -v ceo_acl_expect_login=on.
+-- Default remains NOLOGIN; neither mode alters ACLs, credentials or data.
+\set ON_ERROR_STOP on
+\if :{?ceo_acl_expect_login}
+\else
+\set ceo_acl_expect_login off
+\endif
 BEGIN READ ONLY;
 SET LOCAL statement_timeout='15s';
+SET LOCAL fbmn.ceo_acl_expect_login TO :'ceo_acl_expect_login';
 DO $check$
 DECLARE
  r text:='fbmn_ceo_push_login';
+ v_role_oid oid;
+ v_expect_login text:=current_setting('fbmn.ceo_acl_expect_login');
  bad int;
- x record;
 BEGIN
  IF current_database()<>'fbmn_rehearsal' OR current_user<>'postgres' OR
     current_setting('server_version_num')::int<>180007 THEN
    RAISE EXCEPTION 'Rehearsal PostgreSQL 18.7 postgres only';
  END IF;
- IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r AND NOT rolcanlogin AND NOT rolsuper
+ IF v_expect_login NOT IN ('off','on') THEN
+   RAISE EXCEPTION 'Invalid CEO expected LOGIN mode';
+ END IF;
+ SELECT oid INTO v_role_oid FROM pg_roles WHERE rolname=r;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE oid=v_role_oid AND NOT rolsuper
+   AND ((NOT rolcanlogin AND v_expect_login='off') OR (rolcanlogin AND v_expect_login='on'))
    AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)
-   OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=r))
+   OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=v_role_oid)
    OR NOT has_database_privilege(r,current_database(),'CONNECT')
    OR has_database_privilege(r,current_database(),'CREATE') THEN
    RAISE EXCEPTION 'Unexpected CEO role attributes or membership';
+ END IF;
+ -- Checking member above only rejects privileges the CEO role can inherit.
+ -- Also reject other logins that could assume/inherit the CEO role, even
+ -- through intermediate NOLOGIN roles or currently dormant memberships.
+ -- The trusted postgres administrator and the dedicated CEO login itself
+ -- are the only exceptions; no other role (including another superuser) is trusted.
+ IF EXISTS(SELECT 1 FROM pg_roles login_role
+    WHERE login_role.rolcanlogin AND login_role.rolname<>'postgres'
+      AND login_role.oid<>v_role_oid
+      AND (pg_has_role(login_role.oid,v_role_oid,'SET')
+        OR pg_has_role(login_role.oid,v_role_oid,'USAGE')
+        OR pg_has_role(login_role.oid,v_role_oid,'MEMBER'))) THEN
+   RAISE EXCEPTION 'Unexpected login role with CEO membership';
  END IF;
  -- Source Neon role has no persistent CREATE privilege or callable non-system routine.
  IF EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema'
@@ -137,7 +163,11 @@ BEGIN
    AND has_schema_privilege(r,n.oid,'USAGE') AND has_function_privilege(r,p.oid,'EXECUTE')) THEN
    RAISE EXCEPTION 'Unexpected callable CEO routine';
  END IF;
- RAISE NOTICE 'CEO NOLOGIN role ACL matches reviewed source inventory';
+ IF v_expect_login='off' THEN
+   RAISE NOTICE 'CEO NOLOGIN role ACL matches reviewed source inventory';
+ ELSE
+   RAISE NOTICE 'CEO LOGIN role ACL matches reviewed source inventory';
+ END IF;
 END
 $check$;
 ROLLBACK;

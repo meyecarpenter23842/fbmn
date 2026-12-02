@@ -95,6 +95,16 @@ test("CEO ACL acceptance compares both expected and excess effective privileges 
  const s=read("verify-rehearsal-ceo-acl.sql");
  assert.match(s,/BEGIN READ ONLY;/);
  assert.match(s,/NOT rolcanlogin/);
+ assert.match(s,/\\set ceo_acl_expect_login off/);
+ assert.match(s,/v_expect_login NOT IN \('off','on'\)/);
+ assert.match(s,/rolcanlogin AND v_expect_login='on'/);
+ assert.match(s,/pg_auth_members WHERE member=v_role_oid/);
+ assert.match(s,/login_role\.rolcanlogin AND login_role\.rolname<>'postgres'/);
+ assert.match(s,/login_role\.oid<>v_role_oid/);
+ for(const privilege of ["SET","USAGE","MEMBER"])
+   assert.ok(s.includes("pg_has_role(login_role.oid,v_role_oid,'"+privilege+"')"));
+ assert.match(s,/Unexpected login role with CEO membership/);
+ assert.ok(s.indexOf("Unexpected login role with CEO membership")<s.indexOf("Unexpected CEO schema access"));
  assert.match(s,/current_setting\('server_version_num'\)::int<>180007/);
  assert.match(s,/SELECT \* FROM expected EXCEPT SELECT \* FROM actual/);
  assert.match(s,/SELECT \* FROM actual EXCEPT SELECT \* FROM expected/);

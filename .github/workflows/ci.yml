@@ -106,6 +106,91 @@ jobs:
             echo 'ERROR: altered limit normalized as equivalent'; exit 1
           fi
           echo 'Reviewed CHECK restore form and changed bound runtime tests PASS'
+          # Real CEO ACL fixture and membership regressions, isolated from all live data.
+          ceo_psql() {
+            docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal "$@"
+          }
+          ceo_psql <<'SQL'
+          CREATE ROLE fbmn_ceo_push_login NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
+          CREATE ROLE ci_ceo_login LOGIN NOINHERIT;
+          CREATE ROLE ci_ceo_group NOLOGIN NOINHERIT;
+          CREATE SCHEMA fbmn_admin;
+          CREATE SCHEMA fbmn_catalog_private;
+          GRANT USAGE ON SCHEMA fbmn_admin,fbmn_catalog_private TO fbmn_ceo_push_login;
+          CREATE TABLE fbmn_admin.principal_permissions(id int);
+          CREATE TABLE fbmn_admin.principals(auth_subject text,role text,enabled boolean,private_note text);
+          GRANT SELECT ON fbmn_admin.principal_permissions TO fbmn_ceo_push_login;
+          GRANT SELECT (auth_subject,role,enabled) ON fbmn_admin.principals TO fbmn_ceo_push_login;
+          CREATE TABLE fbmn_catalog_private.chat_conversations(session_id text,created_at timestamptz,updated_at timestamptz,private_note text);
+          CREATE TABLE fbmn_catalog_private.chat_turns(id int,session_id text,created_at timestamptz,private_note text);
+          CREATE TABLE fbmn_catalog_private.contact_requests(id int,status text,created_at timestamptz,private_note text);
+          CREATE TABLE fbmn_catalog_private.outsourcing_requests(id int,status text,created_at timestamptz,private_note text);
+          GRANT SELECT (session_id,created_at,updated_at) ON fbmn_catalog_private.chat_conversations TO fbmn_ceo_push_login;
+          GRANT SELECT (id,session_id,created_at) ON fbmn_catalog_private.chat_turns TO fbmn_ceo_push_login;
+          GRANT SELECT (id,status,created_at) ON fbmn_catalog_private.contact_requests,fbmn_catalog_private.outsourcing_requests TO fbmn_ceo_push_login;
+          CREATE TABLE fbmn_catalog_private.ceo_ads_approvals(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_ads_audit(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_ads_connections(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_ads_drafts(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_gsc_oauth_grants(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_inbox_reads(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_mail_catalog(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_mail_scan(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_push_delivery_receipts(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_push_events(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_push_subscriptions(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_request_reads(id int);
+          GRANT SELECT,INSERT,UPDATE ON fbmn_catalog_private.ceo_ads_approvals,fbmn_catalog_private.ceo_mail_catalog TO fbmn_ceo_push_login;
+          GRANT SELECT,INSERT ON fbmn_catalog_private.ceo_ads_audit TO fbmn_ceo_push_login;
+          GRANT SELECT,INSERT,UPDATE,DELETE ON fbmn_catalog_private.ceo_ads_connections,fbmn_catalog_private.ceo_ads_drafts,fbmn_catalog_private.ceo_gsc_oauth_grants,fbmn_catalog_private.ceo_inbox_reads,fbmn_catalog_private.ceo_push_events,fbmn_catalog_private.ceo_push_subscriptions TO fbmn_ceo_push_login;
+          GRANT SELECT,UPDATE ON fbmn_catalog_private.ceo_mail_scan TO fbmn_ceo_push_login;
+          GRANT SELECT,INSERT,DELETE ON fbmn_catalog_private.ceo_push_delivery_receipts,fbmn_catalog_private.ceo_request_reads TO fbmn_ceo_push_login;
+          CREATE SEQUENCE fbmn_catalog_private.ceo_ads_audit_id_seq;
+          GRANT USAGE,SELECT ON SEQUENCE fbmn_catalog_private.ceo_ads_audit_id_seq TO fbmn_ceo_push_login;
+          SQL
+          verify_ceo_acl() {
+            ceo_psql "$@" < backend/postgresql/verify-rehearsal-ceo-acl.sql
+          }
+          reject_ceo_acl() {
+            local expected="$1"
+            shift
+            if verify_ceo_acl "$@" > "$output" 2>&1; then
+              echo 'ERROR: unsafe CEO ACL accepted'; exit 1
+            fi
+            if ! grep -Fq "$expected" "$output"; then cat "$output"; exit 1; fi
+            if grep -Fq 'role ACL matches reviewed source inventory' "$output"; then exit 1; fi
+          }
+          verify_ceo_acl > "$output" 2>&1
+          grep -Fq 'CEO NOLOGIN role ACL matches reviewed source inventory' "$output"
+          for options in 'INHERIT FALSE, SET TRUE' 'INHERIT TRUE, SET FALSE' 'INHERIT FALSE, SET FALSE'; do
+            ceo_psql -c "GRANT fbmn_ceo_push_login TO ci_ceo_login WITH $options"
+            reject_ceo_acl 'Unexpected login role with CEO membership'
+            ceo_psql -c 'REVOKE fbmn_ceo_push_login FROM ci_ceo_login'
+            ceo_psql -c "GRANT fbmn_ceo_push_login TO ci_ceo_group WITH $options"
+            ceo_psql -c "GRANT ci_ceo_group TO ci_ceo_login WITH $options"
+            reject_ceo_acl 'Unexpected login role with CEO membership'
+            ceo_psql -c 'REVOKE ci_ceo_group FROM ci_ceo_login'
+            ceo_psql -c 'REVOKE fbmn_ceo_push_login FROM ci_ceo_group'
+          done
+          ceo_psql -c 'GRANT ci_ceo_group TO fbmn_ceo_push_login'
+          reject_ceo_acl 'Unexpected CEO role attributes or membership'
+          ceo_psql -c 'REVOKE ci_ceo_group FROM fbmn_ceo_push_login'
+          ceo_psql -c 'ALTER ROLE fbmn_ceo_push_login LOGIN'
+          reject_ceo_acl 'Unexpected CEO role attributes or membership'
+          reject_ceo_acl 'Invalid CEO expected LOGIN mode' -v ceo_acl_expect_login=invalid
+          verify_ceo_acl -v ceo_acl_expect_login=on > "$output" 2>&1
+          grep -Fq 'CEO LOGIN role ACL matches reviewed source inventory' "$output"
+          ceo_psql -c 'GRANT fbmn_ceo_push_login TO ci_ceo_login WITH INHERIT FALSE, SET TRUE'
+          reject_ceo_acl 'Unexpected login role with CEO membership' -v ceo_acl_expect_login=on
+          ceo_psql -c 'REVOKE fbmn_ceo_push_login FROM ci_ceo_login'
+          verify_ceo_acl -v ceo_acl_expect_login=on > "$output" 2>&1
+          grep -Fq 'CEO LOGIN role ACL matches reviewed source inventory' "$output"
+          ceo_psql <<'SQL'
+          DROP SCHEMA fbmn_admin CASCADE;
+          DROP SCHEMA fbmn_catalog_private CASCADE;
+          DROP ROLE ci_ceo_login,ci_ceo_group,fbmn_ceo_push_login;
+          SQL
+          echo 'CEO exact ACL runtime and direct/transitive login membership tests PASS (no network)'
           # Auth FDW security guard: real PostgreSQL catalogs, no network, no real secrets.
           docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
           CREATE ROLE neondb_owner NOLOGIN;
