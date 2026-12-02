@@ -87,3 +87,18 @@ test("fresh authorized stage checks real control-plane permissions before expens
  assert.match(s,/if\(mode==="--control-plane-preflight"\)\{\s*await verifyUnstagedWorkers\(\);\s*await verifyLiveStageCommand\(env\);\s*summary\([^\n]+\);return;/);
  assert.match(w,/node scripts\/prepare-db-cutover-release\.mjs --preflight/);
 });
+
+
+test("Public VPS release keeps the previously enabled SEO02C production policy",()=>{
+ const cfg=JSON.parse(read("backend/public-api/wrangler.jsonc").split("\n").filter(x=>!x.trimStart().startsWith("//")).join("\n"));
+ const expected={type:"plain_text",name:"PUBLIC_SEO02_ENABLED",text:"true"};
+ const bindings=makeBindings(cfg);
+ assert.deepEqual(bindings.filter(x=>x.name===expected.name),[expected]);
+ assert.equal(cfg.vars.EXPECTED_DB_NAME,"fbmn_live");
+ assert.equal(cfg.vars.PUBLIC_DL6_ENABLED,"false");
+ const req=workerVersionRequest(cfg,"worker-entry.js",Buffer.from("export default {}"),sha);
+ assert.deepEqual(req.body.bindings.filter(x=>x.name===expected.name),[expected]);
+ assert.doesNotMatch(JSON.stringify(req.body.bindings),/TURSO_|DL6_PROXY_SECRET/);
+ assert.throws(()=>assertStagedBindings(bindings,bindings.filter(x=>x.name!==expected.name)),/count/);
+ assert.throws(()=>assertStagedBindings(bindings,bindings.map(x=>x.name===expected.name?{...x,text:"false"}:x)),/differs/);
+});
