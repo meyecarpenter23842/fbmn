@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {approveCommand,checksGreen,latestReview,needsCeoBuildChecks,ownerSyncProof} from "../scripts/authorize-ceo-issue-deploy.mjs";
+import {approveCommand,checksGreen,latestReview,needsCeoBuildChecks,ownerSyncProof,verifyLiveStageCommand} from "../scripts/authorize-ceo-issue-deploy.mjs";
 const valid={repo:"meyecarpenter23842/fbmn",issue:"72",actor:"alibaba240185",command:"/deploy ceo production"};
 test("Owner can deploy CEO only from Issue 72 with exact comment",()=>{
  assert.equal(approveCommand(valid),"production");
@@ -48,4 +48,26 @@ test("Trusted owner sync receipt must bind dev/main SHA and exact tree",()=>{
  assert.equal(ownerSyncProof([{...valid,user:{login:"stranger"}}],dev,tree),undefined);
  assert.equal(ownerSyncProof([valid],"4".repeat(40),tree),undefined);
  assert.equal(ownerSyncProof([valid],dev,"4".repeat(40)),undefined);
+});
+
+test("staging re-fetches exact unedited live Owner comment and fails closed on withdrawal",async()=>{
+ const created="2026-12-02T09:00:00Z",id="123456789";
+ const env={GITHUB_REPOSITORY:"meyecarpenter23842/fbmn",ISSUE_NUMBER:"72",REQUESTED_BY:"alibaba240185",DEPLOY_COMMAND:"/stage db cutover",IS_PULL_REQUEST:"false",
+  STAGE_COMMENT_ID:id,STAGE_COMMENT_CREATED_AT:created,STAGE_COMMENT_UPDATED_AT:created,GH_TOKEN:"fixture"};
+ const valid={id:Number(id),issue_url:"https://api.github.com/repos/meyecarpenter23842/fbmn/issues/72",user:{login:"alibaba240185",type:"User"},body:"/stage db cutover",created_at:created,updated_at:created};
+ let calls=0;
+ const fetcher=(c=valid,ok=true)=>async(url,opts)=>{
+  calls++;assert.equal(url,"https://api.github.com/repos/meyecarpenter23842/fbmn/issues/comments/"+id);
+  assert.equal(opts.method,"GET");assert.equal(opts.cache,"no-store");assert.equal(opts.redirect,"error");
+  return {ok,json:async()=>c};
+ };
+ assert.equal(await verifyLiveStageCommand(env,fetcher()),true);
+ assert.equal(await verifyLiveStageCommand(env,fetcher()),true);
+ assert.equal(calls,2);
+ for(const patch of [{body:"cancel"},{updated_at:"2026-12-02T09:00:01Z"},{created_at:"2026-12-01T09:00:00Z"},{id:99},{user:{login:"other",type:"User"}},{user:{login:"alibaba240185",type:"Bot"}},{issue_url:"https://api.github.com/repos/meyecarpenter23842/fbmn/issues/73"}])
+  await assert.rejects(()=>verifyLiveStageCommand(env,fetcher({...valid,...patch})),/changed or withdrawn/);
+ await assert.rejects(()=>verifyLiveStageCommand(env,fetcher(valid,false)),/unavailable or withdrawn/);
+ await assert.rejects(()=>verifyLiveStageCommand(env,async()=>{throw Error("network")}),/unavailable or withdrawn/);
+ for(const patch of [{STAGE_COMMENT_ID:""},{STAGE_COMMENT_UPDATED_AT:"2026-12-02T09:01:00Z"},{ISSUE_NUMBER:"73"},{REQUESTED_BY:"stranger"},{IS_PULL_REQUEST:"true"}])
+  await assert.rejects(()=>verifyLiveStageCommand({...env,...patch},()=>assert.fail("network must not run")));
 });

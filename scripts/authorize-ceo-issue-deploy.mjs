@@ -65,6 +65,31 @@ async function gh(token,path){
  requireCondition(res.ok,"GitHub API HTTP "+res.status);
  return res.json();
 }
+// A created-event payload is not continuing authorization after a withdrawal.
+// Keep the endpoint fixed and do not log comment text or tokens.
+export async function verifyLiveStageCommand(env,fetcher=fetch){
+ requireCondition(env.GITHUB_REPOSITORY===DEV&&env.DEPLOY_COMMAND==="/stage db cutover"&&
+  String(env.ISSUE_NUMBER)==="72"&&env.IS_PULL_REQUEST==="false"&&OWNERS.has(String(env.REQUESTED_BY||"").toLowerCase()),
+  "Invalid cutover staging command context");
+ const id=String(env.STAGE_COMMENT_ID||"");
+ const created=env.STAGE_COMMENT_CREATED_AT,updated=env.STAGE_COMMENT_UPDATED_AT;
+ requireCondition(/^[1-9][0-9]*$/.test(id)&&typeof created==="string"&&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(created)&&created===updated&&env.GH_TOKEN,
+  "Missing or edited cutover staging command");
+ let c;
+ try{
+  const res=await fetcher("https://api.github.com/repos/"+DEV+"/issues/comments/"+id,{
+   method:"GET",headers:{Authorization:"Bearer "+env.GH_TOKEN,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},
+   redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)});
+  requireCondition(res.ok,"Comment unavailable");
+  c=await res.json();
+ }catch{throw Error("Cutover staging command unavailable or withdrawn");}
+ requireCondition(String(c?.id)===id&&c.issue_url==="https://api.github.com/repos/"+DEV+"/issues/72"&&
+  String(c.user?.login||"").toLowerCase()===String(env.REQUESTED_BY).toLowerCase()&&
+  c.user?.type==="User"&&c.body==="/stage db cutover"&&c.created_at===created&&c.updated_at===updated,
+  "Cutover staging command changed or withdrawn");
+ return true;
+}
 async function changedFiles(token,pr){
  const result=[];
  for(let page=1;page<=50;page++){
@@ -88,6 +113,7 @@ export async function authorize(env=process.env){
  requireCondition(token&&env.GITHUB_REPOSITORY_OWNER==="meyecarpenter23842","Invalid trusted workflow context");
  const target=approveCommand({repo:env.GITHUB_REPOSITORY,issue:env.ISSUE_NUMBER,
   actor:env.REQUESTED_BY,command:env.DEPLOY_COMMAND,pr:env.IS_PULL_REQUEST==="true"});
+ if(env.DEPLOY_COMMAND==="/stage db cutover")await verifyLiveStageCommand(env);
  const issue=await gh(token,"repos/"+DEV+"/issues/72");
  requireCondition(issue.state==="open"&&!issue.pull_request,"Control issue closed");
  const devRef=await gh(token,"repos/"+DEV+"/git/ref/heads/main");
@@ -138,6 +164,7 @@ export async function authorize(env=process.env){
  const review=latestReview(await comments(token,reviewed.number),head);
  requireCondition(review?.status==="completed"&&review.has_any_findings===false&&
   review.has_unresolved_findings===false,"Codex has outstanding findings");
+ if(env.DEPLOY_COMMAND==="/stage db cutover")await verifyLiveStageCommand(env);
  return {sha:devSha,tree,target,pr:reviewed.number,upstream:upSha,proofType};
 }
 async function run(){

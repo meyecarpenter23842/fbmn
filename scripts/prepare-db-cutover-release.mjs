@@ -5,6 +5,7 @@ import {fileURLToPath} from "node:url";
 import {parseEnv} from "node:util";
 import {createHash} from "node:crypto";
 import {assertCandidateConfigs,assertCeoBuildEnv} from "./assert-db-release-alignment.mjs";
+import {verifyLiveStageCommand} from "./authorize-ceo-issue-deploy.mjs";
 
 const root=new URL("../",import.meta.url);
 const DEV="meyecarpenter23842/fbmn";
@@ -33,17 +34,30 @@ export function makeBindings(cfg){
   ...(cfg.r2_buckets||[]).map(x=>({type:"r2_bucket",name:x.binding,bucket_name:x.bucket_name})),
   ...(cfg.ratelimits||[]).map(x=>({type:"ratelimit",name:x.name,namespace_id:x.namespace_id,simple:x.simple})),
   ...(cfg.services||[]).map(x=>({type:"service",name:x.binding,service:x.service,entrypoint:x.entrypoint})),
-  ...(cfg.name===ADMIN?ADMIN_SECRETS.map(name=>({type:"inherit",name})):[])
+  ...(cfg.name===ADMIN?ADMIN_SECRETS.map(name=>({type:"inherit",name,version_id:SECRET_STAGE})):[])
  ];
  need(new Set(result.map(x=>x.name)).size===result.length,"duplicate binding name");
  return result;
+}
+// Only the worker-ID API supports an explicit immutable inheritance source.
+export function workerVersionRequest(cfg,filename,bytes,checkout){
+ need([ADMIN,PUBLIC].includes(cfg.name)&&SHA.test(checkout),"unexpected Worker or commit");
+ need(typeof filename==="string"&&/^[A-Za-z0-9_.-]+\.(js|mjs)$/.test(filename)&&Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<1000000,"invalid module");
+ const bindings=makeBindings(cfg);
+ need(bindings.filter(b=>b.type==="inherit").every(b=>b.version_id===SECRET_STAGE),"unpinned inherited binding");
+ return {
+  path:"/workers/workers/"+encodeURIComponent(cfg.name)+"/versions?deploy=false",
+  body:{main_module:filename,compatibility_date:cfg.compatibility_date,compatibility_flags:cfg.compatibility_flags,bindings,
+   annotations:{"workers/tag":"fbmn-cutover-"+checkout,"workers/message":"FBMN coordinated cutover STAGED ONLY; do not activate independently"},
+   modules:[{name:filename,content_type:"application/javascript+module",content_base64:bytes.toString("base64")}]}
+ };
 }
 export function assertStagedBindings(expected,actual){
  need(Array.isArray(actual)&&actual.length===expected.length,"staged binding count differs");
  for(const b of expected){
   const a=actual.find(x=>x.name===b.name);
   need(a&&actual.filter(x=>x.name===b.name).length===1,"missing or repeated binding: "+b.name);
-  if(b.type==="inherit"){need(a.type==="secret_text","secret inheritance failed: "+b.name);continue;}
+  if(b.type==="inherit"){need(b.version_id===SECRET_STAGE&&a.type==="secret_text","secret inheritance failed: "+b.name);continue;}
   for(const [k,v] of Object.entries(b)){
    const match=k==="simple"?a.simple?.limit===v.limit&&a.simple?.period===v.period:a[k]===v;
    need(match,"staged binding differs: "+b.name+"/"+k);
@@ -70,12 +84,13 @@ async function cli(){
  assertPendingStage(receipt,env,checkout);
  need(["--preflight","--stage-workers","--verify-ceo"].includes(mode),"unsupported operation");
  need(env.GH_TOKEN&&env.CLOUDFLARE_API_TOKEN&&env.VERCEL_TOKEN,"release credentials missing");
+ await verifyLiveStageCommand(env);
  const admin=config("backend/admin-api/wrangler.jsonc"),pub=config("backend/public-api/wrangler.jsonc");
  assertCandidateConfigs(admin,pub);
  assertCeoBuildEnv("production",parseEnv(readFileSync(new URL(".vercel/.env.production.local",root),"utf8")));
  async function req(url,token,body){
   try{
-   const r=await fetch(url,{method:body?"POST":"GET",body,headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(body?120000:20000)});
+   const r=await fetch(url,{method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(body?120000:20000)});
    need(r.ok,"control-plane HTTP "+r.status);
    return await r.json();
   }catch{throw Error("FBMN CUTOVER STAGE BLOCKED: control-plane request failed");}
@@ -98,6 +113,9 @@ async function cli(){
    const h=await cf("/hyperdrive/configs/"+id);
    need(h.id===id&&h.origin?.database==="fbmn_live"&&h.origin.user===role&&h.origin.service_id==="01a23077-fdb9-7703-a753-bfc528ca6952"&&h.caching?.disabled===true&&h.origin_connection_limit===limit,"Hyperdrive drift");
   }
+  // This is the last read before an upload. A deleted, edited or unavailable
+  // Owner comment stops further work even if the workflow event is unchanged.
+  await verifyLiveStageCommand(env);
  }
  await oldTraffic();
  if(mode==="--preflight"){summary("FBMN CUTOVER STAGING PREFLIGHT PASS (old traffic intact; CEO environment valid)");return;}
@@ -115,27 +133,25 @@ async function cli(){
  const aLatest=(await cf(path(ADMIN)+"/versions")).items?.[0]?.id;
  const pLatest=(await cf(path(PUBLIC)+"/versions")).items?.[0]?.id;
  need(aLatest===SECRET_STAGE&&pLatest===OLD[PUBLIC],"latest Worker version changed; inspect partial staging before any retry");
- const prior=await cf(path(ADMIN)+"/versions/"+SECRET_STAGE);
- need(ADMIN_SECRETS.every(n=>prior.resources?.bindings?.filter(x=>x.name===n&&x.type==="secret_text").length===1),"dedicated Admin secrets missing");
+ const prior=await cf("/workers/workers/"+ADMIN+"/versions/"+SECRET_STAGE);
+ need(prior.id===SECRET_STAGE&&ADMIN_SECRETS.every(n=>prior.bindings?.filter(x=>x.name===n&&x.type==="secret_text").length===1),"dedicated immutable Admin secret source missing");
  for(const [cfg,dir] of [[admin,".tmp-admin-worker-bundle/"],[pub,".tmp-worker-bundle/"]]){
   const folder=new URL(dir,root),entries=readdirSync(folder,{withFileTypes:true});
   const modules=entries.filter(x=>x.isFile()&&/\.(js|mjs)$/.test(x.name));
   need(modules.length===1&&entries.every(x=>x.isFile()&&(/\.(js|mjs|map)$/.test(x.name)||x.name==="README.md")),"unexpected dry-run bundle layout");
   const filename=modules[0].name,bytes=readFileSync(new URL(filename,folder));
   need(bytes.length>0&&bytes.length<1000000,"bundle size invalid");
-  const bindings=makeBindings(cfg);
-  const metadata={main_module:filename,compatibility_date:cfg.compatibility_date,compatibility_flags:cfg.compatibility_flags,bindings,
-   annotations:{"workers/commit_sha":checkout,"workers/message":"FBMN coordinated cutover STAGED ONLY; do not activate independently"}};
-  const body=new FormData();
-  body.append("metadata",new Blob([JSON.stringify(metadata)],{type:"application/json"}));
-  body.append(filename,new Blob([bytes],{type:"application/javascript+module"}),filename);
+  const request=workerVersionRequest(cfg,filename,bytes,checkout);
   await oldTraffic();
-  const up=await cf(path(cfg.name)+"/versions?bindings_inherit=strict",body);
+  const up=await cf(request.path,request.body);
   need(UUID.test(up.id||""),"missing staged version id");
   summary("FBMN_CUTOVER_VERSION_STAGED "+cfg.name+" "+up.id+" SHA256="+createHash("sha256").update(bytes).digest("hex")+" COMMIT="+checkout);
-  const detail=await cf(path(cfg.name)+"/versions/"+up.id);
-  need(detail.id===up.id,"staged version readback failed");
-  assertStagedBindings(bindings,detail.resources?.bindings);
+  const detail=await cf("/workers/workers/"+cfg.name+"/versions/"+up.id);
+  need(detail.id===up.id&&detail.annotations?.["workers/tag"]==="fbmn-cutover-"+checkout&&
+   detail.main_module===filename&&detail.compatibility_date===cfg.compatibility_date&&
+   JSON.stringify([...(detail.compatibility_flags||[])].sort())===JSON.stringify([...cfg.compatibility_flags].sort()),
+   "staged version metadata readback failed");
+  assertStagedBindings(request.body.bindings,detail.bindings);
   await oldTraffic();
  }
  summary("FBMN_CUTOVER_WORKERS_STAGED (inactive versions only)");

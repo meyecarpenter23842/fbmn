@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {assertPendingStage,makeBindings,assertStagedBindings,assertOldTraffic} from "../scripts/prepare-db-cutover-release.mjs";
+import {assertPendingStage,makeBindings,assertStagedBindings,assertOldTraffic,workerVersionRequest} from "../scripts/prepare-db-cutover-release.mjs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const sha="a".repeat(40),env={GITHUB_REPOSITORY:"meyecarpenter23842/fbmn",GITHUB_RUN_ATTEMPT:"1",FBMN_RELEASE_SHA:sha,DEPLOY_TARGET:"production"};
 const admin="futurebook-mien-nam-admin-api-staging";
@@ -16,6 +16,12 @@ test("only reviewed binding configs and three required secret names are inherite
  const b=makeBindings(cfg);
  assert.deepEqual(b.filter(x=>x.type==="inherit").map(x=>x.name),["CHATBOT_CREDENTIAL_KEY","FBMN_CEO_PUSH_DISPATCH_SECRET","FBMN_CEO_DB_OPS_TOKEN"]);
  assert.equal(b.filter(x=>x.type==="hyperdrive").length,2);
+ assert.ok(b.filter(x=>x.type==="inherit").every(x=>x.version_id==="a2725bd9-b80b-4b48-a2e4-31317f6c5118"));
+ const req=workerVersionRequest(cfg,"worker-entry.js",Buffer.from("export default {}"),sha);
+ assert.equal(req.path,"/workers/workers/"+admin+"/versions?deploy=false");
+ assert.deepEqual(req.body.bindings,b);
+ assert.equal(req.body.modules[0].content_base64,Buffer.from("export default {}").toString("base64"));
+ assert.throws(()=>assertStagedBindings(b.map(x=>x.type==="inherit"?{...x,version_id:"latest"}:x),b.map(x=>x.type==="inherit"?{name:x.name,type:"secret_text"}:x)),/inheritance/);
  assert.doesNotMatch(JSON.stringify(b),/TURSO_|secret_text/);
  const a=b.map(x=>x.type==="inherit"?{name:x.name,type:"secret_text"}:x);
  assertStagedBindings(b,a);
@@ -39,7 +45,15 @@ test("coordinated stage command cannot publish or bypass normal release gates",(
  assert.match(w,/authorize-ceo-issue-deploy\.mjs/);
  assert.match(w,/vercel deploy --prebuilt --prod --skip-domain --yes/);
  assert.doesNotMatch(w,/vercel promote|wrangler deploy --config|wrangler versions deploy/);
- assert.match(s,/\/versions\?bindings_inherit=strict/);
+ assert.match(s,/\/workers\/workers\//);
+ assert.match(s,/\/versions\?deploy=false/);
+ assert.doesNotMatch(s,/bindings_inherit=strict|new FormData/);
+ assert.match(s,/await verifyLiveStageCommand\(env\);/);
+ const upload=w.slice(w.indexOf("      - name: Stage protected CEO deployment"));
+ assert.match(upload,/STAGE_COMMENT_ID:/);
+ assert.match(upload,/STAGE_COMMENT_CREATED_AT:/);
+ assert.match(upload,/STAGE_COMMENT_UPDATED_AT:/);
+ assert.match(upload,/node scripts\/prepare-db-cutover-release\.mjs --preflight\n          url=/);
  assert.doesNotMatch(s,/\/deployments[^"\n]*",body|\/schedules[^"\n]*",body/);
  const ordinary=read(".github/workflows/dl12d-ceo-deploy.yml");
  assert.doesNotMatch(ordinary,/\/stage db cutover/);
