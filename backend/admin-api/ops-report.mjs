@@ -14,8 +14,8 @@ const number = value => {
       BigInt(value) <= 9223372036854775807n) return value;
   throw Error("Invalid report field");
 };
-export function sanitizeOpsReport(report, check) {
-  if (!OPS_CHECKS.includes(check) || report?.target !== "rehearsal" ||
+export function sanitizeOpsReport(report, check, target="rehearsal") {
+  if (!["rehearsal","production"].includes(target) || !OPS_CHECKS.includes(check) || report?.target !== target ||
       report.check !== check || !Array.isArray(report.rows) ||
       !Number.isSafeInteger(report.latency_ms) || report.latency_ms < 0 ||
       report.latency_ms > 120000)
@@ -36,5 +36,5 @@ export function sanitizeOpsReport(report, check) {
       return [field,field === "last_allowed_epoch" && value === null ? null : number(value)];
     }));
   });
-  return {target:"rehearsal",check,latency_ms:report.latency_ms,rows};
+  return {target,check,latency_ms:report.latency_ms,rows};
 }

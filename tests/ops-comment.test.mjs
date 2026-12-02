@@ -54,7 +54,7 @@ test("OPS denies read-only and removed collaborators; verifies actual identity; 
     await assert.rejects(()=>authorizeOpsComment(e,repo,"",async()=>{}),/Missing OPS permission token/);
   }
 });
-function fakeClient(identity={role:"fbmn_ops_readonly",db:"fbmn_rehearsal",read_only:"on"}){
+function fakeClient(identity={role:"fbmn_ops_readonly",login:"fbmn_ops_readonly",db:"fbmn_rehearsal",read_only:"on"}){
   const calls=[];
   return {calls,async query(sql){
     calls.push(sql);
