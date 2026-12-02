@@ -60,12 +60,12 @@ function summarize(path,body){
 function applicationEnv(target,e){
  if(target==="admin")return {
   ADMIN_HYPERDRIVE:e.ADMIN_HYPERDRIVE,ADMIN_RATE_LIMITER:e.ADMIN_RATE_LIMITER,
-  EXPECTED_ADMIN_DB_ROLE:TARGETS.admin.role,ADMIN_ALLOWED_ORIGINS:"https://fbmn-rehearsal.invalid",
+  EXPECTED_ADMIN_DB_ROLE:TARGETS.admin.role,EXPECTED_DB_NAME:"fbmn_rehearsal",ADMIN_ALLOWED_ORIGINS:"https://fbmn-rehearsal.invalid",
   NEON_AUTH_JWKS_URL:e.NEON_AUTH_JWKS_URL,NEON_AUTH_ISSUER:e.NEON_AUTH_ISSUER,
   NEON_AUTH_AUDIENCE:e.NEON_AUTH_AUDIENCE
  };
  return {HYPERDRIVE:e.HYPERDRIVE,RATE_LIMITER:e.RATE_LIMITER,
-  EXPECTED_DB_ROLE:TARGETS.public.role,PUBLIC_ALLOWED_ORIGINS:"https://fbmn-rehearsal.invalid",
+  EXPECTED_DB_ROLE:TARGETS.public.role,EXPECTED_DB_NAME:"fbmn_rehearsal",PUBLIC_ALLOWED_ORIGINS:"https://fbmn-rehearsal.invalid",
   PUBLIC_P5_ENABLED:"true",PUBLIC_CMS_ENABLED:"true"};
 }
 export function createRehearsalHttpWorker({target,createClient,createApplication}){

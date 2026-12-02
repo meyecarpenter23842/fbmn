@@ -5,7 +5,7 @@ import {createIntakeProof} from "../lib/outsourcing/proxy-proof.ts";
 const url="https://worker.example.test/v1/public/outsourcing-requests";
 function env(overrides={}){return {
  HYPERDRIVE:{connectionString:"postgresql://stub"},PUBLIC_P5_ENABLED:"true",
- EXPECTED_DB_ROLE:"fbmn_p5_public_login",PUBLIC_DL6_ENABLED:"true",
+ EXPECTED_DB_ROLE:"fbmn_p5_public_login",EXPECTED_DB_NAME:"neondb",PUBLIC_DL6_ENABLED:"true",
  PUBLIC_ALLOWED_ORIGINS:"https://fbmn-web.vercel.app",
  RATE_LIMITER:{limit:async()=>({success:true})},
  OUTSOURCING_RATE_LIMITER:{limit:async()=>({success:false})},

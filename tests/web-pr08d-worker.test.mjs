@@ -7,7 +7,7 @@ const url=path=>new Request("https://public.example.invalid"+path);
 const env=()=>({
  HYPERDRIVE:{connectionString:"fake-testing-uri"},
  RATE_LIMITER:{limit:async()=>({success:true})},
- EXPECTED_DB_ROLE:"fbmn_public_http_staging",
+ EXPECTED_DB_ROLE:"fbmn_public_http_staging",EXPECTED_DB_NAME:"neondb",
  PUBLIC_ALLOWED_ORIGINS:"https://fbmn-web.vercel.app"
 });
 function setup({wrongRole=false,queryFailure=false}={}) {
@@ -16,8 +16,8 @@ function setup({wrongRole=false,queryFailure=false}={}) {
    async connect(){history.connections++},
    async query(sql){
      history.statements.push(sql);
-     if(sql==="SELECT current_user AS role_name")
-       return {rows:[{role_name:wrongRole?"neondb_owner":"fbmn_public_http_staging"}]};
+     if(sql==="SELECT current_user AS role_name,current_database() AS database_name,session_user AS login_name")
+       return {rows:[{role_name:wrongRole?"neondb_owner":"fbmn_public_http_staging",database_name:"neondb",login_name:"fbmn_public_http_staging"}]};
      if(queryFailure)throw Error("private-error-token");
      assert.match(sql,/FROM fbmn_public[.]v_/);
      return {rows:[]};
@@ -34,7 +34,7 @@ test("200 public categories, products, content with 0 verified publications",asy
    assert.ok((await r.json()).data!==undefined);
  }
  assert.equal(history.connections,4);assert.equal(history.closes,4);
- assert.equal(history.statements.filter(s=>s==="SELECT current_user AS role_name").length,4);
+ assert.equal(history.statements.filter(s=>s==="SELECT current_user AS role_name,current_database() AS database_name,session_user AS login_name").length,4);
 });
 test("400 invalid query, 404 unknown route, 405 write, without DB calls",async()=>{
  const {worker,history}=setup();
@@ -62,7 +62,7 @@ test("429 mandatory rate binding happens before any DB query",async()=>{
 });
 test("503 fail closed on missing bindings, rate failure, wrong role and query error",async()=>{
  const {worker,history}=setup({wrongRole:true}),e=env();
- for(const bad of [{...e,HYPERDRIVE:null},{...e,RATE_LIMITER:null},
+ for(const bad of [{...e,EXPECTED_DB_NAME:undefined},{...e,EXPECTED_DB_NAME:"fbmn_rehearsal"},{...e,HYPERDRIVE:null},{...e,RATE_LIMITER:null},
    {...e,RATE_LIMITER:{limit:async()=>{throw Error("bad rate")}}}]) {
    const r=await worker.fetch(url("/v1/public/products"),bad);
    assert.equal(r.status,503);

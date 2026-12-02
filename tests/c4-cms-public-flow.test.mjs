@@ -104,7 +104,7 @@ test("C4 public image route validates UUID/device and requires published SQL vie
  const worker=createStagingWorker({createDbClient:()=>{
   return {connect:async()=>{},end:async()=>{},query:async(sql,params)=>{
    calls.push({sql,params});
-   if(sql==="SELECT current_user AS role_name")return {rows:[{role_name:"fbmn_p5_public_login"}]};
+   if(sql==="SELECT current_user AS role_name,current_database() AS database_name,session_user AS login_name")return {rows:[{role_name:"fbmn_p5_public_login",database_name:"neondb",login_name:"fbmn_p5_public_login"}]};
    if(sql===PUBLIC_READ_QUERIES.cmsImageKey)return {rows:[{r2_key:"cms/"+id+"/public_web/desktop/"+id+".webp"}]};
    throw Error("Invalid SQL");
   }};
@@ -112,7 +112,7 @@ test("C4 public image route validates UUID/device and requires published SQL vie
  const bytes=new Uint8Array(150).fill(12);
  const env={
   HYPERDRIVE:{connectionString:"postgres://test"},
-  EXPECTED_DB_ROLE:"fbmn_p5_public_login",PUBLIC_P5_ENABLED:"true",
+  EXPECTED_DB_ROLE:"fbmn_p5_public_login",EXPECTED_DB_NAME:"neondb",PUBLIC_P5_ENABLED:"true",
   PUBLIC_CMS_ENABLED:"true",PUBLIC_ALLOWED_ORIGINS:"https://fbmn-web.vercel.app",
   RATE_LIMITER:{limit:async()=>({success:true})},
   IMAGE_RATE_LIMITER:{limit:async()=>({success:true})},

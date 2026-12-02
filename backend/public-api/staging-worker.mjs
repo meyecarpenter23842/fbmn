@@ -21,14 +21,14 @@ const DECORATIVE_KEY = "banners/G04/backdrop-v1.webp";
 const error = (status,code) => new Response(JSON.stringify({error:{code,message:"Yêu cầu không thể xử lý."}}),
   {status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 
-export function createStagingWorker({createDbClient}) {
+export function createStagingWorker({createDbClient,rehearsal=false}) {
   if (typeof createDbClient !== "function") throw new Error("Missing DB driver");
   async function readModel(env,read) {
     const client = createDbClient({connectionString:env.HYPERDRIVE.connectionString,
       connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
     try {
       await client.connect();
-      await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME);
+      await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
       const model = createReadModel(async (sql,args=[])=>{
         if (!ALLOWED_SQL.has(sql)) throw new Error("Unapproved SQL");
         return (await client.query(sql,args)).rows;
@@ -44,7 +44,7 @@ export function createStagingWorker({createDbClient}) {
       if (!env?.HYPERDRIVE?.connectionString ||
           typeof env.RATE_LIMITER?.limit !== "function" ||
           env.EXPECTED_DB_ROLE !== requiredRole ||
-          !configuredDatabase(env.EXPECTED_DB_NAME) ||
+          !configuredDatabase(env.EXPECTED_DB_NAME,rehearsal) ||
           typeof env.PUBLIC_ALLOWED_ORIGINS !== "string") return error(503,"service_unavailable");
       const url=new URL(request.url);
       const isDecorative=url.pathname===DECORATIVE_ROUTE;
@@ -91,7 +91,7 @@ export function createStagingWorker({createDbClient}) {
               const client=createDbClient({connectionString:env.HYPERDRIVE.connectionString,
                 connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
               try{await client.connect();
-                await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME);
+                await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
                 await client.query("SELECT fbmn_public.submit_outsourcing_request($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                   [data.name,data.email,data.phone,data.productType,data.specifications,
                    data.quantity,data.desiredDate,data.details,data.consent]);
@@ -109,7 +109,7 @@ export function createStagingWorker({createDbClient}) {
               const client=createDbClient({connectionString:env.HYPERDRIVE.connectionString,
                 connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
               try{await client.connect();
-                await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME);
+                await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
                 await client.query("SELECT fbmn_public.submit_contact_request($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                   [data.name,data.company,data.email,data.phone,data.province,data.customerGroup,data.interests,data.message,data.consent]);
               }finally{await client.end();}

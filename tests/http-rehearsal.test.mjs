@@ -36,6 +36,7 @@ test("Admin uses real-app adapter, exact DB identity, rollback, aggregate respon
  assert.deepEqual((await response.json()).summary,{role:"owner",channels:3,permissions:1,adminAccess:true});
  assert.ok(f.calls.includes("BEGIN"));assert.equal(f.calls.at(-2),"ROLLBACK");assert.equal(f.calls.at(-1),"end");
  assert.equal(f.captured().headers.get("Authorization"),"Bearer test");
+ assert.equal(f.captured().env.EXPECTED_DB_NAME,"fbmn_rehearsal");
  assert.equal(f.captured().headers.has("X-FBMN-Rehearsal-Token"),false);
  for(const key of ["ADMIN_MEDIA_R2","CHATBOT_GATEWAY","DIALOGFLOW_SERVICE_ACCOUNT_JSON","DL6_PROXY_SECRET","FBMN_REHEARSAL_HTTP_TOKEN"])
   assert.equal(Object.hasOwn(f.captured().env,key),false);
@@ -61,6 +62,7 @@ test("Public smoke reads only approved routes in read-only transaction and retur
  const f=fixture("public",{body:{data:{categories:[{}],products:[{variants:[{sku:"001",price:{kind:"retail",currency:"VND",amountVnd:1000}}]}]},pagination:{total:1}}});
  const r=await f.run("/v1/public/catalog");assert.equal(r.status,200);
  assert.deepEqual((await r.json()).summary,{categories:1,products:1,total:1,variants:1,skuStrings:true,retailOnly:true});
+ assert.equal(f.captured().env.EXPECTED_DB_NAME,"fbmn_rehearsal");
  assert.ok(f.calls.includes("BEGIN READ ONLY"));assert.equal(f.calls.at(-2),"ROLLBACK");
  assert.equal((await f.run("/v1/public/contact-requests",{method:"POST"})).status,404);
  const bad=fixture("public",{body:{data:{categories:[{}],products:[{variants:[{sku:"001",price:{kind:"net",currency:"VND",amountVnd:1}}]}]},pagination:{total:1}}});

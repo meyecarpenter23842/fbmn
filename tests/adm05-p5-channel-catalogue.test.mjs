@@ -66,7 +66,7 @@ test("public image only resolves current published DB media, never exposes stora
     connect:async()=>{},end:async()=>{},
     query:async(sql,args=[])=>{
       calls.push({sql,args});
-      if(sql.includes("current_user"))return {rows:[{role_name:"fbmn_p5_public_login"}]};
+      if(sql.includes("current_user"))return {rows:[{role_name:"fbmn_p5_public_login",database_name:"neondb",login_name:"fbmn_p5_public_login"}]};
       return {rows:sqlResults(sql,args)};
     }
   });
@@ -74,7 +74,7 @@ test("public image only resolves current published DB media, never exposes stora
   const env={HYPERDRIVE:{connectionString:"postgres://mock"},
     RATE_LIMITER:{limit:async()=>({success:true})},
     IMAGE_RATE_LIMITER:{limit:async()=>({success:true})},
-    EXPECTED_DB_ROLE:"fbmn_p5_public_login",
+    EXPECTED_DB_ROLE:"fbmn_p5_public_login",EXPECTED_DB_NAME:"neondb",
     PUBLIC_P5_ENABLED:"true",PUBLIC_ALLOWED_ORIGINS:"https://fbmn-web.vercel.app",
     PUBLIC_MEDIA_R2:{get:async key=>{
       assert.equal(key,"private/catalogue/0110.webp");

@@ -5,7 +5,7 @@ import {createCredentialStore} from "./chatbot-credentials.mjs";
 import {deliverScheduledPush} from "./ceo-push-cron.mjs";
 import {saveChatTurn} from "./chat-history-service.mjs";
 import {runChat} from "./chatbot-runtime.mjs";
-import {assertDatabaseIdentity} from "../shared/database-identity.mjs";
+import {assertDatabaseIdentity,configuredDatabase} from "../shared/database-identity.mjs";
 import {createCeoLiveWorker} from "./ceo-db-rehearsal-handler.mjs";
 const adminWorker=createAdminStagingWorker({});
 const ceoLiveWorker=createCeoLiveWorker({createClient:opts=>new Client(opts)});
@@ -19,7 +19,7 @@ export default {
   return adminWorker.fetch(request,env,ctx);
  },
  scheduled(_controller,env,ctx){
-  if(env.EXPECTED_DB_NAME==="maintenance")return;
+  if(!configuredDatabase(env.EXPECTED_DB_NAME))return;
   ctx.waitUntil(deliverScheduledPush(env));
  }
 };
@@ -28,7 +28,7 @@ export class ChatbotGateway extends WorkerEntrypoint {
  async chat(request,visitor){
   const env=this.env;
   const db=async work=>{
-   if(env.EXPECTED_ADMIN_DB_ROLE!=="fbmn_admin_http_staging"||!env.ADMIN_HYPERDRIVE?.connectionString||env.EXPECTED_DB_NAME==="maintenance")throw Error("unavailable");
+   if(env.EXPECTED_ADMIN_DB_ROLE!=="fbmn_admin_http_staging"||!env.ADMIN_HYPERDRIVE?.connectionString||!configuredDatabase(env.EXPECTED_DB_NAME))throw Error("unavailable");
    const client=new Client({connectionString:env.ADMIN_HYPERDRIVE.connectionString,connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
    try{await client.connect();
     await assertDatabaseIdentity(client,env.EXPECTED_ADMIN_DB_ROLE,env.EXPECTED_DB_NAME);

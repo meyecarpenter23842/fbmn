@@ -19,7 +19,7 @@ const make = (r2Image = image(), options = {}) => {
   });
   const env = {
     HYPERDRIVE: { connectionString: "postgres://unused" },
-    EXPECTED_DB_ROLE: "fbmn_p5_public_login",
+    EXPECTED_DB_ROLE: "fbmn_p5_public_login",EXPECTED_DB_NAME:"neondb",
     PUBLIC_P5_ENABLED: "true",
     PUBLIC_ALLOWED_ORIGINS: PUBLIC,
     RATE_LIMITER: { limit: async () => ({ success: true }) },

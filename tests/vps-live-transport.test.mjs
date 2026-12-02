@@ -89,7 +89,7 @@ test("shared Admin/Public identity guard rejects wrong DB and login, maintenance
  await assert.rejects(()=>assertDatabaseIdentity(mock("fbmn_rehearsal"),role,"fbmn_live"));
  await assert.rejects(()=>assertDatabaseIdentity(mock("neondb"),role,"fbmn_live"));
  await assert.rejects(()=>assertDatabaseIdentity(mock("fbmn_live","postgres"),role,"fbmn_live"));
- for(const bad of ["maintenance","fbmn_rehearsal",""]){
+ for(const bad of [undefined,null,"maintenance","fbmn_rehearsal",""]){
   assert.equal(configuredDatabase(bad),false);
   await assert.rejects(()=>assertDatabaseIdentity({query:()=>assert.fail("must not query")},role,bad));
  }
@@ -99,7 +99,7 @@ test("cutover implementation remains dormant: checked-in config pins Neon, produ
  for(const app of ["admin-api","public-api"]){
   assert.match(read("backend/"+app+"/wrangler.jsonc"),/"EXPECTED_DB_NAME": "neondb"/);
   assert.match(read("backend/"+app+"/staging-worker.mjs"),/assertDatabaseIdentity\(client,env\.EXPECTED_/);
-  assert.match(read("backend/"+app+"/staging-worker.mjs"),/!configuredDatabase\(env\.EXPECTED_DB_NAME\)/);
+  assert.match(read("backend/"+app+"/staging-worker.mjs"),/!configuredDatabase\(env\.EXPECTED_DB_NAME,rehearsal\)/);
  }
  const entry=read("backend/admin-api/worker-entry.mjs");
  assert.match(entry,/pathname==="\/v1\/ceo\/db"/);
@@ -108,4 +108,27 @@ test("cutover implementation remains dormant: checked-in config pins Neon, produ
  assert.match(read("apps/ceo/gateway/lib/owner-gate.ts"),/mode==="hyperdrive-vps"&&database!=="fbmn_live"/);
  assert.match(read("apps/ceo/gateway/lib/owner-gate.ts"),/mode==="neon"&&database!==null&&database!=="neondb"/);
  assert.match(read("backend/admin-api/staging-worker.mjs"),/headers\.set\("X-FBMN-Database-Name",env\.EXPECTED_DB_NAME\)/);
+});
+
+test("only explicit rehearsal factories accept rehearsal database; absent names always fail closed",async()=>{
+ const role="fbmn_p5_public_login";
+ let count=0;
+ const client={async query(){count++;return {rows:[{role_name:role,database_name:"fbmn_rehearsal",login_name:role}]}}};
+ assert.equal(configuredDatabase(undefined),false);
+ assert.equal(configuredDatabase("fbmn_rehearsal"),false);
+ assert.equal(configuredDatabase("fbmn_rehearsal",true),true);
+ for(const name of [undefined,"neondb","fbmn_live"]){
+  assert.equal(configuredDatabase(name,true),false);
+  await assert.rejects(()=>assertDatabaseIdentity(client,role,name,true),/configuration/);
+ }
+ assert.equal(count,0);
+ await assertDatabaseIdentity(client,role,"fbmn_rehearsal",true);
+ assert.equal(count,1);
+ const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
+ for(const app of ["admin-api","public-api"]){
+  assert.match(read("backend/"+app+"/http-rehearsal-entry.mjs"),/rehearsal:true/);
+  assert.doesNotMatch(read("backend/"+app+"/worker-entry.mjs"),/rehearsal:true/);
+ }
+ assert.match(read("backend/admin-api/worker-entry.mjs"),/scheduled\(_controller,env,ctx\)\{\s*if\(!configuredDatabase\(env\.EXPECTED_DB_NAME\)\)return;/);
+ assert.match(read("backend/admin-api/worker-entry.mjs"),/\|\|!configuredDatabase\(env\.EXPECTED_DB_NAME\)\)throw Error/);
 });

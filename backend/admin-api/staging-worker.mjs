@@ -17,14 +17,14 @@ function httpsUrl(input) {
   catch { return false; }
 }
 // This Worker is NOT the public API or the legacy B2B Auth Worker.
-export function createAdminStagingWorker({ createDbClient = opts => new Client(opts), fetchJwks = createRemoteJWKSet }) {
+export function createAdminStagingWorker({ createDbClient = opts => new Client(opts), fetchJwks = createRemoteJWKSet, rehearsal = false }) {
   // Worker-instance cache keeps the remote JWKS resolver/key cooldown across requests.
   // Only configured URLs are accepted; prevent growth if stage config rotates.
   const jwksCache = new Map();
   return {
     async fetch(request, env) {
       if (!env?.ADMIN_HYPERDRIVE?.connectionString || env.EXPECTED_ADMIN_DB_ROLE !== "fbmn_admin_http_staging" ||
-          !configuredDatabase(env.EXPECTED_DB_NAME) ||
+          !configuredDatabase(env.EXPECTED_DB_NAME,rehearsal) ||
           !httpsUrl(env.NEON_AUTH_JWKS_URL) || !httpsUrl(env.NEON_AUTH_ISSUER) ||
           !httpsUrl(env.NEON_AUTH_AUDIENCE) || !env.ADMIN_ALLOWED_ORIGINS ||
           // Require an exact branch-scoped JWKS; no untrusted key sources.
@@ -50,7 +50,7 @@ export function createAdminStagingWorker({ createDbClient = opts => new Client(o
         });
         try {
           await client.connect();
-          await assertDatabaseIdentity(client,env.EXPECTED_ADMIN_DB_ROLE,env.EXPECTED_DB_NAME);
+          await assertDatabaseIdentity(client,env.EXPECTED_ADMIN_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
           return await work(client);
         } finally { await client.end(); }
       };
