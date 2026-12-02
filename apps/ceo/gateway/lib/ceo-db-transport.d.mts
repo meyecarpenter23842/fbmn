@@ -8,3 +8,5 @@ export function rehearsalCeoSessionRequest(jwt:string,env?:Record<string,string|
 export function createLiveCeoDb(env?:Record<string,string|undefined>,fetcher?:typeof fetch):{
  query(sql:string,values?:unknown[]):Promise<{rows:Record<string,unknown>[];rowCount:number|null}>;
 };
+
+export function ceoProductionDatabaseMatches(mode:ReturnType<typeof ceoDbMode>,database:unknown):boolean;

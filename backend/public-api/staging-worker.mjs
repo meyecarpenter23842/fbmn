@@ -72,13 +72,13 @@ export function createStagingWorker({createDbClient,rehearsal=false}) {
       try {
         const origins=env.PUBLIC_ALLOWED_ORIGINS.split(",").map(s=>s.trim()).filter(Boolean);
         if(url.pathname==="/v1/public/chat"){
-          if(typeof env.CHATBOT_GATEWAY?.chat!=="function"||typeof env.OUTSOURCING_RATE_LIMITER?.limit!=="function"||
+          if(typeof env.CHATBOT_GATEWAY?.chatForDatabase!=="function"||typeof env.OUTSOURCING_RATE_LIMITER?.limit!=="function"||
              !/^[0-9a-f]{64}$/.test(env.DL6_PROXY_SECRET||""))return error(503,"chat_unavailable");
           return handleChat({request,allowedOrigins:origins,
             verifyProxy:(req,payload)=>verifyIntakeProof(env.DL6_PROXY_SECRET,req.headers,payload),
             limitVisitor:visitor=>env.OUTSOURCING_RATE_LIMITER.limit({key:"dl10b:"+visitor}),
             limitGlobal:()=>env.RATE_LIMITER.limit({key:"dl10b-global"}),
-            chat:(data,visitor)=>env.CHATBOT_GATEWAY.chat(data,visitor)});
+            chat:(data,visitor)=>env.CHATBOT_GATEWAY.chatForDatabase(data,visitor,env.EXPECTED_DB_NAME)});
         }
         if(url.pathname===OUTSOURCING_ROUTE){
           if(env.PUBLIC_DL6_ENABLED!=="true"||typeof env.OUTSOURCING_RATE_LIMITER?.limit!=="function"||

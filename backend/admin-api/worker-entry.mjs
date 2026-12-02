@@ -5,7 +5,7 @@ import {createCredentialStore} from "./chatbot-credentials.mjs";
 import {deliverScheduledPush} from "./ceo-push-cron.mjs";
 import {saveChatTurn} from "./chat-history-service.mjs";
 import {runChat} from "./chatbot-runtime.mjs";
-import {assertDatabaseIdentity,configuredDatabase} from "../shared/database-identity.mjs";
+import {assertDatabaseIdentity,configuredDatabase,matchesConfiguredDatabase} from "../shared/database-identity.mjs";
 import {createCeoLiveWorker} from "./ceo-db-rehearsal-handler.mjs";
 const adminWorker=createAdminStagingWorker({});
 const ceoLiveWorker=createCeoLiveWorker({createClient:opts=>new Client(opts)});
@@ -25,8 +25,11 @@ export default {
 };
 // Named RPC entrypoint is only reachable through a Cloudflare service binding.
 export class ChatbotGateway extends WorkerEntrypoint {
- async chat(request,visitor){
+ // Versioned RPC method deliberately has no legacy chat() alias: an old
+ // caller or callee must fail closed, not silently discard the target.
+ async chatForDatabase(request,visitor,callerDatabase){
   const env=this.env;
+  if(!matchesConfiguredDatabase(callerDatabase,env.EXPECTED_DB_NAME))throw Error("unavailable");
   const db=async work=>{
    if(env.EXPECTED_ADMIN_DB_ROLE!=="fbmn_admin_http_staging"||!env.ADMIN_HYPERDRIVE?.connectionString||!configuredDatabase(env.EXPECTED_DB_NAME))throw Error("unavailable");
    const client=new Client({connectionString:env.ADMIN_HYPERDRIVE.connectionString,connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});

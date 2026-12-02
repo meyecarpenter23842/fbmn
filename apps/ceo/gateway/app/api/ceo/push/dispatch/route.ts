@@ -1,5 +1,6 @@
 import {createHash,timingSafeEqual} from "node:crypto";
 import {withPushDb} from "@/lib/ceo-push-db";
+import {ceoDbMode,ceoProductionDatabaseMatches} from "@/lib/ceo-db-transport.mjs";
 import {pushPayload,validRef} from "@/lib/ceo-push-policy.mjs";
 import {MAIL_UNREAD_SQL} from "@/lib/ceo-mail-unread.mjs";
 import webpush from "web-push";
@@ -11,8 +12,11 @@ function constantSecret(a:string|null,b:string|undefined){
  const x=Buffer.from(a),y=Buffer.from("Bearer "+b);
  return x.length===y.length&&timingSafeEqual(x,y);
 }
-export async function GET(request:Request){
+// The old GET-only protocol is intentionally retired; both participants
+// must implement the target-aware POST contract before any work is allowed.
+export async function POST(request:Request){
  if(!constantSecret(request.headers.get("authorization"),process.env.CRON_SECRET))return reject(401);
+ if(!ceoProductionDatabaseMatches(ceoDbMode(),request.headers.get("X-FBMN-Database-Name")))return reject(503);
  const pub=process.env.FBMN_CEO_VAPID_PUBLIC_KEY||"",priv=process.env.FBMN_CEO_VAPID_PRIVATE_KEY||"";
  if(!pub||!priv)return reject(503);
  try{

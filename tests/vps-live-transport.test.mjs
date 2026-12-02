@@ -1,10 +1,10 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {ceoDbMode,createLiveCeoDb,createRehearsalCeoDb} from "../apps/ceo/gateway/lib/ceo-db-transport.mjs";
+import {ceoDbMode,createLiveCeoDb,createRehearsalCeoDb,ceoProductionDatabaseMatches} from "../apps/ceo/gateway/lib/ceo-db-transport.mjs";
 import {operationById} from "../apps/ceo/gateway/lib/ceo-db-catalog.mjs";
 import {createCeoLiveWorker,createCeoRehearsalWorker} from "../backend/admin-api/ceo-db-rehearsal-handler.mjs";
-import {assertDatabaseIdentity,configuredDatabase} from "../backend/shared/database-identity.mjs";
+import {assertDatabaseIdentity,configuredDatabase,matchesConfiguredDatabase} from "../backend/shared/database-identity.mjs";
 const token="a".repeat(64),origin="https://futurebook-mien-nam-admin-api-staging.fbmn-alibaba240185.workers.dev";
 const live={VERCEL_ENV:"production",FBMN_CEO_DB_TRANSPORT:"hyperdrive-vps",FBMN_ADMIN_API_BASE_URL:origin,
  FBMN_CEO_DB_OPS_TOKEN:token,FBMN_CEO_PUSH_DATABASE_URL:"old-neon-retained",RESEND_API_KEY:"provider-allowed"};
@@ -105,8 +105,7 @@ test("cutover implementation remains dormant: checked-in config pins Neon, produ
  assert.match(entry,/pathname==="\/v1\/ceo\/db"/);
  assert.match(entry,/EXPECTED_DB_NAME!=="fbmn_live"/);
  assert.match(entry,/assertDatabaseIdentity\(client,env\.EXPECTED_ADMIN_DB_ROLE,env\.EXPECTED_DB_NAME\)/);
- assert.match(read("apps/ceo/gateway/lib/owner-gate.ts"),/mode==="hyperdrive-vps"&&database!=="fbmn_live"/);
- assert.match(read("apps/ceo/gateway/lib/owner-gate.ts"),/mode==="neon"&&database!==null&&database!=="neondb"/);
+ assert.match(read("apps/ceo/gateway/lib/owner-gate.ts"),/mode!=="hyperdrive-rehearsal"&&!ceoProductionDatabaseMatches\(mode,database\)/);
  assert.match(read("backend/admin-api/staging-worker.mjs"),/headers\.set\("X-FBMN-Database-Name",env\.EXPECTED_DB_NAME\)/);
 });
 
@@ -131,4 +130,40 @@ test("only explicit rehearsal factories accept rehearsal database; absent names 
  }
  assert.match(read("backend/admin-api/worker-entry.mjs"),/scheduled\(_controller,env,ctx\)\{\s*if\(!configuredDatabase\(env\.EXPECTED_DB_NAME\)\)return;/);
  assert.match(read("backend/admin-api/worker-entry.mjs"),/\|\|!configuredDatabase\(env\.EXPECTED_DB_NAME\)\)throw Error/);
+});
+
+test("production target attestations reject missing, stale, mismatched, and rehearsal targets",()=>{
+ const modes=["neon","hyperdrive-vps","hyperdrive-rehearsal","maintenance",null,undefined];
+ const databases=["neondb","fbmn_live","fbmn_rehearsal","maintenance","",null,undefined];
+ for(const mode of modes){
+  for(const database of databases){
+   const expected=(mode==="neon"&&database==="neondb")||(mode==="hyperdrive-vps"&&database==="fbmn_live");
+   assert.equal(ceoProductionDatabaseMatches(mode,database),expected,JSON.stringify({mode,database}));
+  }
+ }
+ for(const caller of databases){
+  for(const configured of databases){
+   assert.equal(matchesConfiguredDatabase(caller,configured),
+     caller===configured&&["neondb","fbmn_live"].includes(configured));
+  }
+ }
+});
+test("cross-version chatbot and scheduled dispatcher contracts reject legacy callers before side effects",()=>{
+ const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
+ const admin=read("backend/admin-api/worker-entry.mjs"),pub=read("backend/public-api/staging-worker.mjs");
+ assert.match(admin,/async chatForDatabase\(request,visitor,callerDatabase\)/);
+ assert.doesNotMatch(admin,/async chat\(/);
+ assert.ok(admin.indexOf("if(!matchesConfiguredDatabase(callerDatabase,env.EXPECTED_DB_NAME))")<admin.indexOf("const db=async work=>"));
+ assert.match(pub,/typeof env\.CHATBOT_GATEWAY\?\.chatForDatabase!=="function"/);
+ assert.match(pub,/env\.CHATBOT_GATEWAY\.chatForDatabase\(data,visitor,env\.EXPECTED_DB_NAME\)/);
+ const cron=read("backend/admin-api/ceo-push-cron.mjs");
+ assert.match(cron,/method:"POST"/);
+ assert.match(cron,/"X-FBMN-Database-Name":database/);
+ const dispatch=read("apps/ceo/gateway/app/api/ceo/push/dispatch/route.ts");
+ assert.match(dispatch,/export async function POST\(request:Request\)/);
+ assert.doesNotMatch(dispatch,/export async function GET/);
+ const guard=dispatch.indexOf('if(!ceoProductionDatabaseMatches(ceoDbMode(),request.headers.get("X-FBMN-Database-Name")))return reject(503);');
+ assert.ok(guard>dispatch.indexOf('if(!constantSecret(request.headers.get("authorization")'));
+ assert.ok(guard<dispatch.indexOf("webpush.setVapidDetails("));
+ assert.ok(guard<dispatch.indexOf("return await withPushDb("));
 });

@@ -44,6 +44,12 @@ export function ceoDbMode(env=process.env){
    return null;
  return mode;
 }
+// A production target must attest the exact database; absent headers and
+// rehearsal/maintenance modes are never accepted by live cross-service calls.
+export function ceoProductionDatabaseMatches(mode,database){
+ return (mode==="neon"&&database==="neondb")||
+        (mode==="hyperdrive-vps"&&database==="fbmn_live");
+}
 // The rehearsal secret is sent only server-to-server, only to the exact
 // isolated Admin Worker. The real Neon JWT remains mandatory.
 export function rehearsalCeoSessionRequest(jwt,env=process.env){
