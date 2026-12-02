@@ -388,7 +388,7 @@ jobs:
           fi
           grep -Fq 'Unexpected business object inventory' "$output"
           manifest_psql <<'SQL'
-          DO $
+          DO $manifest_fixture$
           DECLARE item record; i integer;
           BEGIN
             FOR item IN SELECT * FROM (VALUES
@@ -400,7 +400,7 @@ jobs:
               FOR i IN 1..item.q LOOP EXECUTE format('CREATE SEQUENCE %I.s%s',item.s,i); END LOOP;
               FOR i IN 1..item.v LOOP EXECUTE format('CREATE VIEW %I.v%s AS SELECT * FROM %I.t1',item.s,i,item.s); END LOOP;
             END LOOP;
-          END $;
+          END $manifest_fixture$;
           INSERT INTO fbmn_admin.t1 VALUES(2,'b'),(1,'a'),(1,'a');
           SQL
           before_manifest=$(mktemp); after_manifest=$(mktemp)
