@@ -110,3 +110,13 @@ test("CEO gate targets only the same-account protected rehearsal Admin endpoint 
  assert.match(gate,/data\.route!=="\/v1\/admin\/ceo-session"/);
  assert.match(gate,/canAccessCeo\(role,permissions,scope\)/);
 });
+
+test("rehearsal rejects inherited provider credentials and endpoints before Owner session or DB access",()=>{
+ for(const key of ["FBMN_CEO_POSTHOG_PERSONAL_API_KEY","FBMN_CEO_PUBLIC_API_BASE_URL","FBMN_CEO_ADS_LEGACY_DEVELOPER_TOKEN","FBMN_CEO_ADS_OAUTH_CLIENT_ID","FBMN_CEO_ADS_OAUTH_ENCRYPTION_KEY","FBMN_CEO_GSC_OAUTH_CLIENT_ID","FBMN_CEO_GSC_OAUTH_ENCRYPTION_KEY","FBMN_CEO_GSC_SITE_URL","FBMN_CEO_VAPID_PUBLIC_KEY"]){
+  const contaminated={...env,[key]:"fixture"};
+  assert.equal(ceoDbMode(contaminated),null,key);
+  assert.equal(rehearsalCeoSessionRequest("a.b.c",contaminated),null,key);
+  assert.throws(()=>createRehearsalCeoDb(contaminated),/push_not_configured/);
+  assert.equal(ceoDbMode({...contaminated,FBMN_CEO_DB_TRANSPORT:"neon"}),"neon");
+ }
+});
