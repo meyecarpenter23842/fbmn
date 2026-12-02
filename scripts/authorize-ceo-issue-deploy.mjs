@@ -43,20 +43,21 @@ export function ownerSyncProof(comments,devSha,treeSha){
  proofs.sort((a,b)=>a.updated-b.updated||a.id-b.id);
  return proofs.at(-1);
 }
-export function latestReview(comments,sha){
+function latestReviewEntry(comments,sha){
  const out=[];
  for(const c of comments||[]){
   if(c.user?.login!=="chatgpt-codex-connector[bot]")continue;
   for(const m of (c.body||"").matchAll(/<!-- codex-review-state:v1 (\{[^\n]+\}) -->/g)){
    try{
     const review=JSON.parse(m[1]).code_review;
-    if(review?.commit_sha===sha)out.push({review,t:Date.parse(c.updated_at||c.created_at)||0,id:c.id});
+    if(review?.commit_sha===sha)out.push({review,c,t:Date.parse(c.updated_at||c.created_at)||0,id:c.id});
    }catch{}
   }
  }
  out.sort((a,b)=>a.t-b.t||a.id-b.id);
- return out.at(-1)?.review;
+ return out.at(-1);
 }
+export function latestReview(comments,sha){return latestReviewEntry(comments,sha)?.review;}
 const isCodexBot=c=>c?.user?.login==="chatgpt-codex-connector[bot]"&&c.user?.type==="Bot";
 const commentTime=c=>Date.parse(c.updated_at||c.created_at||"");
 const cleanState=r=>r?.status==="completed"&&r.has_any_findings===false&&r.has_unresolved_findings===false;
@@ -66,32 +67,6 @@ const cleanState=r=>r?.status==="completed"&&r.has_any_findings===false&&r.has_u
 // review submissions and original inline finding commits.
 export async function assertStageCodexReview(issueComments,sha,pr,read){
  requireCondition(/^[a-f0-9]{40}$/.test(sha)&&Number.isInteger(pr)&&pr>0&&Array.isArray(issueComments),"Invalid review identity");
- const state=latestReview(issueComments,sha);
- if(state!==undefined){
-  requireCondition(cleanState(state),"Codex has outstanding findings");
-  return;
- }
- const receiptPattern=/^<!-- codex-review-receipt:v1 -->\s*\nCodex Review: Didn't find any major issues\.[^\r\n]*\r?\n\r?\n\*\*Reviewed commit:\*\* \x60([a-f0-9]{9,40})\x60(?:\r?\n|$)/;
- const candidates=issueComments.filter(isCodexBot).map(c=>({c,match:receiptPattern.exec(c.body||"")}))
-  .filter(x=>x.match&&sha.startsWith(x.match[1])&&Number.isFinite(commentTime(x.c)))
-  .sort((a,b)=>commentTime(a.c)-commentTime(b.c)||a.c.id-b.c.id);
- const latest=candidates.at(-1);
- requireCondition(!!latest,"No exact-head clean Codex receipt");
- const receiptTime=commentTime(latest.c);
- // Any subsequent review request or bot status can supersede this receipt.
- function assertFreshReceipt(snapshot){
-  requireCondition(Array.isArray(snapshot),"Invalid Codex issue comment evidence");
-  requireCondition(snapshot.some(c=>isCodexBot(c)&&c.id===latest.c.id&&
-   c.body===latest.c.body&&c.created_at===latest.c.created_at&&c.updated_at===latest.c.updated_at),
-   "Clean Codex receipt changed or disappeared");
-  requireCondition(!snapshot.some(c=>commentTime(c)>=receiptTime&&c.id!==latest.c.id&&
-   (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
-   (commentTime(c)>receiptTime||c.id>latest.c.id)),"A newer Codex review is pending or not clean");
-  requireCondition(latestReview(snapshot,sha)===undefined,"Codex structured state changed during evidence collection");
- }
- assertFreshReceipt(issueComments);
- const resolved=await read("commits/"+latest.match[1]);
- requireCondition(resolved?.sha===sha,"Codex receipt commit abbreviation does not resolve to exact head");
  async function all(endpoint){
   const out=[];
   for(let page=1;page<=50;page++){
@@ -102,6 +77,46 @@ export async function assertStageCodexReview(issueComments,sha,pr,read){
   }
   throw Error("Too many review records to authorize safely");
  }
+ // Both evidence formats must survive the same latest-request and identity checks.
+ function assertFreshEvidence(snapshot,evidence,label){
+  requireCondition(Array.isArray(snapshot),"Invalid Codex issue comment evidence");
+  const evidenceTime=commentTime(evidence);
+  requireCondition(isCodexBot(evidence)&&Number.isFinite(evidenceTime)&&Number.isSafeInteger(evidence.id),
+   "Invalid Codex review evidence identity");
+  requireCondition(snapshot.some(c=>isCodexBot(c)&&c.id===evidence.id&&
+   c.body===evidence.body&&c.created_at===evidence.created_at&&c.updated_at===evidence.updated_at),
+   label+" changed or disappeared");
+  requireCondition(!snapshot.some(c=>commentTime(c)>=evidenceTime&&c.id!==evidence.id&&
+   (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
+   (commentTime(c)>evidenceTime||c.id>evidence.id)),"A newer Codex review is pending or not clean");
+ }
+ const state=latestReviewEntry(issueComments,sha);
+ if(state!==undefined){
+  requireCondition(cleanState(state.review),"Codex has outstanding findings");
+  function assertFreshState(snapshot){
+   assertFreshEvidence(snapshot,state.c,"Clean Codex structured state");
+   const current=latestReviewEntry(snapshot,sha);
+   requireCondition(current?.c.id===state.c.id&&cleanState(current.review),
+    "Codex structured state changed during evidence collection");
+  }
+  assertFreshState(issueComments);
+  assertFreshState(await all("issues/"+pr+"/comments"));
+  return;
+ }
+ const receiptPattern=/^<!-- codex-review-receipt:v1 -->\s*\nCodex Review: Didn't find any major issues\.[^\r\n]*\r?\n\r?\n\*\*Reviewed commit:\*\* \x60([a-f0-9]{9,40})\x60(?:\r?\n|$)/;
+ const candidates=issueComments.filter(isCodexBot).map(c=>({c,match:receiptPattern.exec(c.body||"")}))
+  .filter(x=>x.match&&sha.startsWith(x.match[1])&&Number.isFinite(commentTime(x.c)))
+  .sort((a,b)=>commentTime(a.c)-commentTime(b.c)||a.c.id-b.c.id);
+ const latest=candidates.at(-1);
+ requireCondition(!!latest,"No exact-head clean Codex receipt");
+ // Any subsequent review request or bot status can supersede this receipt.
+ function assertFreshReceipt(snapshot){
+  assertFreshEvidence(snapshot,latest.c,"Clean Codex receipt");
+  requireCondition(latestReview(snapshot,sha)===undefined,"Codex structured state changed during evidence collection");
+ }
+ assertFreshReceipt(issueComments);
+ const resolved=await read("commits/"+latest.match[1]);
+ requireCondition(resolved?.sha===sha,"Codex receipt commit abbreviation does not resolve to exact head");
  const reviews=await all("pulls/"+pr+"/reviews"),findings=await all("pulls/"+pr+"/comments");
  // GitHub can move commit_id forward when an older inline comment remains
  // attached to a changed file. original_commit_id identifies the reviewed code.

@@ -111,3 +111,31 @@ test("stage-only authorizer accepts actual exact-head bot receipt only with comp
  assert.deepEqual(order,["commits/"+short,"pulls/132/reviews?per_page=100&page=1","pulls/132/comments?per_page=100&page=1","issues/132/comments?per_page=100&page=1"]);
  await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,async()=>{throw Error("unavailable")}),/unavailable/);
 });
+
+test("stage structured clean state cannot authorize after a newer request or changed snapshot",async()=>{
+ const sha="124ea2ee3df34873f8c7d8c364fbd49183da7c93";
+ const bot={login:"chatgpt-codex-connector[bot]",type:"Bot"};
+ const time="2026-12-02T10:15:37Z",later="2026-12-02T10:16:00Z";
+ const clean={id:1000,user:bot,created_at:time,updated_at:time,
+  body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{commit_sha:sha,status:"completed",has_any_findings:false,has_unresolved_findings:false}})+" -->"};
+ const request={id:1001,user:{login:"owner",type:"User"},created_at:later,updated_at:later,body:"@codex review"};
+ const status={...request,user:bot,body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{commit_sha:sha,status:"running"}})+" -->"};
+ const ordinary={...request,body:"ordinary comment"};
+ const read=(fresh=[clean])=>async path=>{
+  if(fresh instanceof Error)throw fresh;
+  if(path==="issues/132/comments?per_page=100&page=1")return fresh.slice(0,100);
+  if(path==="issues/132/comments?per_page=100&page=2")return fresh.slice(100,200);
+  throw Error("Unexpected evidence endpoint");
+ };
+ await assert.doesNotReject(()=>assertStageCodexReview([clean],sha,132,read()));
+ await assert.doesNotReject(()=>assertStageCodexReview([clean,ordinary],sha,132,read([clean,ordinary])));
+ for(const newer of [request,{...request,body:"@codex address that feedback"},{...request,created_at:time,updated_at:time},{...request,user:bot,body:"Review in progress"}])
+  await assert.rejects(()=>assertStageCodexReview([clean,newer],sha,132,()=>assert.fail("stale initial state must not fetch")),/newer Codex/);
+ for(const fresh of [[clean,request],[clean,status],
+  [...Array.from({length:99},(_,i)=>({id:i+1,user:{login:"owner",type:"User"},body:"ordinary comment"})),clean,request]])
+  await assert.rejects(()=>assertStageCodexReview([clean],sha,132,read(fresh)),/newer Codex/);
+ for(const fresh of [[],[{...clean,body:clean.body+" edited"}],[{...clean,updated_at:later}]])
+  await assert.rejects(()=>assertStageCodexReview([clean],sha,132,read(fresh)),/changed or disappeared/);
+ await assert.rejects(()=>assertStageCodexReview([clean],sha,132,read(new Error("fresh comments unavailable"))),/fresh comments unavailable/);
+ await assert.rejects(()=>assertStageCodexReview([{...clean,user:{...bot,type:"User"}}],sha,132,read()),/Invalid Codex review evidence identity/);
+});
