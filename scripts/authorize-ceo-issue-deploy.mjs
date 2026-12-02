@@ -57,6 +57,52 @@ export function latestReview(comments,sha){
  out.sort((a,b)=>a.t-b.t||a.id-b.id);
  return out.at(-1)?.review;
 }
+const isCodexBot=c=>c?.user?.login==="chatgpt-codex-connector[bot]"&&c.user?.type==="Bot";
+const commentTime=c=>Date.parse(c.updated_at||c.created_at||"");
+const cleanState=r=>r?.status==="completed"&&r.has_any_findings===false&&r.has_unresolved_findings===false;
+// Staging only: the live connector now publishes a bot-authored review receipt
+// instead of the older structured state comment. Never substitute an Owner's
+// assertion or a passing CI run. Validate the receipt against exact Git data,
+// review submissions and original inline finding commits.
+export async function assertStageCodexReview(issueComments,sha,pr,read){
+ requireCondition(/^[a-f0-9]{40}$/.test(sha)&&Number.isInteger(pr)&&pr>0&&Array.isArray(issueComments),"Invalid review identity");
+ const state=latestReview(issueComments,sha);
+ if(state!==undefined){
+  requireCondition(cleanState(state),"Codex has outstanding findings");
+  return;
+ }
+ const receiptPattern=/^<!-- codex-review-receipt:v1 -->\s*\nCodex Review: Didn't find any major issues\.[^\r\n]*\r?\n\r?\n\*\*Reviewed commit:\*\* \x60([a-f0-9]{9,40})\x60(?:\r?\n|$)/;
+ const candidates=issueComments.filter(isCodexBot).map(c=>({c,match:receiptPattern.exec(c.body||"")}))
+  .filter(x=>x.match&&sha.startsWith(x.match[1])&&Number.isFinite(commentTime(x.c)))
+  .sort((a,b)=>commentTime(a.c)-commentTime(b.c)||a.c.id-b.c.id);
+ const latest=candidates.at(-1);
+ requireCondition(!!latest,"No exact-head clean Codex receipt");
+ const receiptTime=commentTime(latest.c);
+ // Any subsequent review request or bot status can supersede this receipt.
+ requireCondition(!issueComments.some(c=>commentTime(c)>=receiptTime&&c.id!==latest.c.id&&
+  (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
+  (commentTime(c)>receiptTime||c.id>latest.c.id)),"A newer Codex review is pending or not clean");
+ const resolved=await read("commits/"+latest.match[1]);
+ requireCondition(resolved?.sha===sha,"Codex receipt commit abbreviation does not resolve to exact head");
+ async function all(endpoint){
+  const out=[];
+  for(let page=1;page<=50;page++){
+   const group=await read("pulls/"+pr+"/"+endpoint+"?per_page=100&page="+page);
+   requireCondition(Array.isArray(group),"Invalid Codex review evidence");
+   out.push(...group);
+   if(group.length<100)return out;
+  }
+  throw Error("Too many review records to authorize safely");
+ }
+ const reviews=await all("reviews"),findings=await all("comments");
+ // GitHub can move commit_id forward when an older inline comment remains
+ // attached to a changed file. original_commit_id identifies the reviewed code.
+ // Be conservative: any Codex review submission/finding on this head blocks the
+ // receipt fallback; fix findings on a new commit rather than override them.
+ requireCondition(!reviews.some(r=>isCodexBot(r)&&(!r.commit_id||r.commit_id===sha))&&
+  !findings.some(c=>isCodexBot(c)&&(!c.original_commit_id&&!c.commit_id||(c.original_commit_id||c.commit_id)===sha)),
+  "Codex review submissions or findings exist on this exact head");
+}
 async function gh(token,path){
  const res=await fetch("https://api.github.com/"+path,{headers:{
   Authorization:"Bearer "+token,Accept:"application/vnd.github+json",
@@ -161,9 +207,12 @@ export async function authorize(env=process.env){
   .sort((a,b)=>b.id-a.id)[0];
  requireCondition(mainRun?.status==="completed"&&mainRun.conclusion==="success",
   "Latest dev main CI must be green");
- const review=latestReview(await comments(token,reviewed.number),head);
- requireCondition(review?.status==="completed"&&review.has_any_findings===false&&
-  review.has_unresolved_findings===false,"Codex has outstanding findings");
+ const reviewComments=await comments(token,reviewed.number);
+ if(env.DEPLOY_COMMAND==="/stage db cutover"){
+  await assertStageCodexReview(reviewComments,head,reviewed.number,path=>gh(token,"repos/"+DEV+"/"+path));
+ }else{
+  requireCondition(cleanState(latestReview(reviewComments,head)),"Codex has outstanding findings");
+ }
  if(env.DEPLOY_COMMAND==="/stage db cutover")await verifyLiveStageCommand(env);
  return {sha:devSha,tree,target,pr:reviewed.number,upstream:upSha,proofType};
 }

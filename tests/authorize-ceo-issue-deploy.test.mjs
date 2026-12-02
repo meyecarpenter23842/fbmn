@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {approveCommand,checksGreen,latestReview,needsCeoBuildChecks,ownerSyncProof,verifyLiveStageCommand} from "../scripts/authorize-ceo-issue-deploy.mjs";
+import {approveCommand,checksGreen,latestReview,needsCeoBuildChecks,ownerSyncProof,verifyLiveStageCommand,assertStageCodexReview} from "../scripts/authorize-ceo-issue-deploy.mjs";
 const valid={repo:"meyecarpenter23842/fbmn",issue:"72",actor:"alibaba240185",command:"/deploy ceo production"};
 test("Owner can deploy CEO only from Issue 72 with exact comment",()=>{
  assert.equal(approveCommand(valid),"production");
@@ -70,4 +70,29 @@ test("staging re-fetches exact unedited live Owner comment and fails closed on w
  await assert.rejects(()=>verifyLiveStageCommand(env,async()=>{throw Error("network")}),/unavailable or withdrawn/);
  for(const patch of [{STAGE_COMMENT_ID:""},{STAGE_COMMENT_UPDATED_AT:"2026-12-02T09:01:00Z"},{ISSUE_NUMBER:"73"},{REQUESTED_BY:"stranger"},{IS_PULL_REQUEST:"true"}])
   await assert.rejects(()=>verifyLiveStageCommand({...env,...patch},()=>assert.fail("network must not run")));
+});
+
+test("stage-only authorizer accepts actual exact-head bot receipt only with complete review evidence",async()=>{
+ const sha="603b4aefcf1ee869d95ebaebd13be5b734bc4108",short=sha.slice(0,9),time="2026-12-02T09:12:09Z";
+ const bot={login:"chatgpt-codex-connector[bot]",type:"Bot"};
+ const receipt={id:7340531414,user:bot,created_at:time,updated_at:time,
+  body:"<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. :rocket:\n\n**Reviewed commit:** \x60"+short+"\x60\n\n<details>About Codex</details>"};
+ const older="c11bb8d131b6b28e4535c696cf8ceb274051d15c";
+ const read=({commit=sha,reviews=[],findings=[]}={})=>async path=>{
+  if(path==="commits/"+short)return {sha:commit};
+  if(path==="pulls/132/reviews?per_page=100&page=1")return reviews;
+  if(path==="pulls/132/comments?per_page=100&page=1")return findings;
+  throw Error("Unexpected evidence endpoint");
+ };
+ await assert.doesNotReject(()=>assertStageCodexReview([receipt],sha,132,read()));
+ await assert.doesNotReject(()=>assertStageCodexReview([receipt],sha,132,read({reviews:[{user:bot,commit_id:older}],findings:[{user:bot,commit_id:sha,original_commit_id:older}]})));
+ for(const patch of [{user:{login:"owner",type:"User"}},{user:{...bot,type:"User"}},{body:receipt.body.replace(short,older.slice(0,9))},{body:receipt.body.replace("Didn't find any major issues.","Found problems.")}])
+  await assert.rejects(()=>assertStageCodexReview([{...receipt,...patch}],sha,132,read()),/No exact-head/);
+ for(const opts of [{commit:older},{reviews:[{user:bot,commit_id:sha,state:"COMMENTED"}]},{findings:[{user:bot,original_commit_id:sha,commit_id:sha}]},{findings:[{user:bot}]}])
+  await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,read(opts)),/commit abbreviation|findings/);
+ const later={id:receipt.id+1,updated_at:"2026-12-02T09:13:00Z",user:{login:"owner",type:"User"},body:"@codex review"};
+ await assert.rejects(()=>assertStageCodexReview([receipt,later],sha,132,read()),/newer Codex/);
+ const running={...later,user:bot,body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{commit_sha:sha,status:"running"}})+" -->"};
+ await assert.rejects(()=>assertStageCodexReview([receipt,running],sha,132,read()),/outstanding/);
+ await assert.rejects(()=>assertStageCodexReview([receipt],sha,132,async()=>{throw Error("unavailable")}),/unavailable/);
 });
