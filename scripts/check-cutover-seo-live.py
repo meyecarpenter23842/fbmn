@@ -124,6 +124,8 @@ class PageMetadata(HTMLParser):
         self.canonical = []
         self.description = []
         self.robots = []
+        self.og_images = []
+        self.twitter_images = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -137,6 +139,10 @@ class PageMetadata(HTMLParser):
                 self.description.append(attrs.get("content", ""))
             elif name == "robots":
                 self.robots.append(attrs.get("content", "").lower())
+            if attrs.get("property", "").lower() == "og:image":
+                self.og_images.append(attrs.get("content", ""))
+            if name == "twitter:image":
+                self.twitter_images.append(attrs.get("content", ""))
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -167,7 +173,17 @@ def canonical_product(slug, label, maps):
             value = policy.get(key, "").strip()
             if value:
                 need(actual.strip() == value, label + ": custom " + key + " mismatch")
-    print(label + ": HTTP 200, canonical, title, description, robots PASS")
+        image = policy.get("image")
+        if image:
+            need(isinstance(image, str) and IMAGE.fullmatch(image),
+                 label + ": invalid configured image")
+            expected_image = WEB + image
+            # applySeoSetting replaces both social image arrays with the
+            # one approved absolute URL; missing, extra or stale images fail.
+            need(parser.og_images == [expected_image], label + ": custom og:image mismatch")
+            need(parser.twitter_images == [expected_image],
+                 label + ": custom twitter:image mismatch")
+    print(label + ": HTTP 200, canonical, title, description, robots, configured image PASS")
 
 
 def main():
@@ -243,6 +259,21 @@ def main():
         covered[mode] = 1
         print("product-policy-" + mode + ": live page verified")
 
+    # A custom text sample need not have an image. Independently sample an
+    # image-bearing custom policy whenever one exists, including image-only.
+    image_candidates = sorted(
+        slug for slug, item in policies.items()
+        if item["mode"] == "custom" and item.get("image")
+    )
+    image_checked = 0
+    if image_candidates:
+        slug = next((slug for slug in image_candidates if slug in seen), image_candidates[0])
+        check_product(slug, "product-policy-image")
+        image_checked = 1
+        print("product-policy-image: both social image tags verified")
+    else:
+        print("product-policy-image: no published image override; not applicable")
+
     # Fill only the remaining general sample slots with arbitrary products.
     if len(seen) < 2:
         for row in products("limit=20", "public-products"):
@@ -255,7 +286,8 @@ def main():
     need(len(seen) >= 2, "insufficient published products for two-page metadata acceptance")
     print(f"FBMN_LIVE_SEO_PASS aliases_rechecked={rechecked} "
           f"direct={direct} redirected={redirected} canonical_pages={len(seen)} "
-          f"noindex_checked={covered['noindex']} custom_checked={covered['custom']}")
+          f"noindex_checked={covered['noindex']} custom_checked={covered['custom']} "
+          f"image_checked={image_checked}")
 
 
 if __name__ == "__main__":
