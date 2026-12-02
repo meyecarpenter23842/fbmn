@@ -139,3 +139,43 @@ test("stage structured clean state cannot authorize after a newer request or cha
  await assert.rejects(()=>assertStageCodexReview([clean],sha,132,read(new Error("fresh comments unavailable"))),/fresh comments unavailable/);
  await assert.rejects(()=>assertStageCodexReview([{...clean,user:{...bot,type:"User"}}],sha,132,read()),/Invalid Codex review evidence identity/);
 });
+
+
+test("stage pairs the runner-visible completed null/null state only with an independently verified exact-head clean receipt",async()=>{
+ const sha="cd7cb204228035b6f986106eed08025e7c560e16",short=sha.slice(0,10);
+ const bot={login:"chatgpt-codex-connector[bot]",type:"Bot"};
+ const receipt={id:7343606141,user:bot,created_at:"2026-12-02T11:13:27Z",updated_at:"2026-12-02T11:13:27Z",
+  body:"<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Can't wait for the next one!\n\n**Reviewed commit:** \x60"+short+"\x60\n"};
+ const payload={commit_sha:sha,status:"completed",has_any_findings:null,has_unresolved_findings:null};
+ const state={id:7304565391,user:bot,created_at:"2026-12-01T07:51:19Z",updated_at:"2026-12-02T11:13:29Z"};
+ const structured=(patch={},extra={})=>({...state,...extra,body:"<!-- codex-review-state:v1 "+JSON.stringify({code_review:{...payload,...patch}})+" -->"});
+ const unknown=structured(),pair=[unknown,receipt];
+ const read=({fresh=pair,reviews=[],findings=[],resolved=sha}={})=>async path=>{
+  if(path==="commits/"+short)return {sha:resolved};
+  if(path==="pulls/132/reviews?per_page=100&page=1")return reviews;
+  if(path==="pulls/132/comments?per_page=100&page=1")return findings;
+  if(path==="issues/132/comments?per_page=100&page=1")return fresh.slice(0,100);
+  if(path==="issues/132/comments?per_page=100&page=2")return fresh.slice(100,200);
+  throw Error("Unexpected evidence endpoint");
+ };
+ await assert.doesNotReject(()=>assertStageCodexReview(pair,sha,132,read()));
+ await assert.doesNotReject(()=>assertStageCodexReview(pair,sha,132,read({fresh:[
+  ...Array.from({length:99},(_,i)=>({id:i+1,user:{login:"owner",type:"User"},body:"ordinary comment"})),unknown,receipt]})));
+ await assert.rejects(()=>assertStageCodexReview([unknown],sha,132,read()),/No exact-head clean/);
+ for(const patch of [{status:"running"},{status:"failed"},{has_any_findings:true},{has_unresolved_findings:true},
+  {has_any_findings:false},{has_unresolved_findings:false},{has_any_findings:undefined},{has_unresolved_findings:undefined}])
+  await assert.rejects(()=>assertStageCodexReview([structured(patch),receipt],sha,132,read()),/outstanding findings/);
+ for(const other of [{...unknown,user:{...bot,type:"User"}},{...unknown,updated_at:"2026-12-02T11:13:30Z"}])
+  await assert.rejects(()=>assertStageCodexReview([other,receipt],sha,132,read()),/identity|changed or disappeared/);
+ for(const opts of [{reviews:[{user:bot,commit_id:sha}]},{findings:[{user:bot,original_commit_id:sha}]},{resolved:"1".repeat(40)}])
+  await assert.rejects(()=>assertStageCodexReview(pair,sha,132,read(opts)),/findings|commit abbreviation/);
+ const request={id:receipt.id+1,user:{login:"owner",type:"User"},created_at:"2026-12-02T11:13:28Z",updated_at:"2026-12-02T11:13:28Z",body:"@codex review"};
+ const otherStatus={...request,user:bot,body:"Review pending"};
+ for(const newer of [request,otherStatus,{...request,updated_at:state.updated_at},{...request,updated_at:receipt.updated_at}]){
+  await assert.rejects(()=>assertStageCodexReview([...pair,newer],sha,132,read()),/newer Codex/);
+  await assert.rejects(()=>assertStageCodexReview(pair,sha,132,read({fresh:[...pair,newer]})),/newer Codex/);
+ }
+ for(const fresh of [[receipt],[unknown],[structured({has_any_findings:true}),receipt],[{...unknown,body:unknown.body+" edited"},receipt],
+  [{...unknown,updated_at:"2026-12-02T11:13:30Z"},receipt],[unknown,{...receipt,body:receipt.body+" edited"}]])
+  await assert.rejects(()=>assertStageCodexReview(pair,sha,132,read({fresh})),/structured state|changed or disappeared/);
+});

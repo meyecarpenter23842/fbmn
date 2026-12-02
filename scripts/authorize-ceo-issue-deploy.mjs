@@ -61,6 +61,10 @@ export function latestReview(comments,sha){return latestReviewEntry(comments,sha
 const isCodexBot=c=>c?.user?.login==="chatgpt-codex-connector[bot]"&&c.user?.type==="Bot";
 const commentTime=c=>Date.parse(c.updated_at||c.created_at||"");
 const cleanState=r=>r?.status==="completed"&&r.has_any_findings===false&&r.has_unresolved_findings===false;
+// Runner-visible connector state can be completed with both finding flags null,
+// while a separate bot receipt reports the exact-head clean result. Null is
+// unknown, never clean by itself; only this exact shape may use receipt checks.
+const completedUnknown=r=>r?.status==="completed"&&r.has_any_findings===null&&r.has_unresolved_findings===null;
 // Staging only: the live connector now publishes a bot-authored review receipt
 // instead of the older structured state comment. Never substitute an Owner's
 // assertion or a passing CI run. Validate the receipt against exact Git data,
@@ -78,7 +82,7 @@ export async function assertStageCodexReview(issueComments,sha,pr,read){
   throw Error("Too many review records to authorize safely");
  }
  // Both evidence formats must survive the same latest-request and identity checks.
- function assertFreshEvidence(snapshot,evidence,label){
+ function assertFreshEvidence(snapshot,evidence,label,pairedEvidenceId){
   requireCondition(Array.isArray(snapshot),"Invalid Codex issue comment evidence");
   const evidenceTime=commentTime(evidence);
   requireCondition(isCodexBot(evidence)&&Number.isFinite(evidenceTime)&&Number.isSafeInteger(evidence.id),
@@ -86,13 +90,13 @@ export async function assertStageCodexReview(issueComments,sha,pr,read){
   requireCondition(snapshot.some(c=>isCodexBot(c)&&c.id===evidence.id&&
    c.body===evidence.body&&c.created_at===evidence.created_at&&c.updated_at===evidence.updated_at),
    label+" changed or disappeared");
-  requireCondition(!snapshot.some(c=>commentTime(c)>=evidenceTime&&c.id!==evidence.id&&
+  requireCondition(!snapshot.some(c=>commentTime(c)>=evidenceTime&&c.id!==evidence.id&&c.id!==pairedEvidenceId&&
    (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
    (commentTime(c)>evidenceTime||c.id>evidence.id)),"A newer Codex review is pending or not clean");
  }
  const state=latestReviewEntry(issueComments,sha);
- if(state!==undefined){
-  requireCondition(cleanState(state.review),"Codex has outstanding findings");
+ if(state!==undefined)requireCondition(cleanState(state.review)||completedUnknown(state.review),"Codex has outstanding findings");
+ if(state!==undefined&&cleanState(state.review)){
   function assertFreshState(snapshot){
    assertFreshEvidence(snapshot,state.c,"Clean Codex structured state");
    const current=latestReviewEntry(snapshot,sha);
@@ -109,10 +113,20 @@ export async function assertStageCodexReview(issueComments,sha,pr,read){
   .sort((a,b)=>commentTime(a.c)-commentTime(b.c)||a.c.id-b.c.id);
  const latest=candidates.at(-1);
  requireCondition(!!latest,"No exact-head clean Codex receipt");
- // Any subsequent review request or bot status can supersede this receipt.
+ // Only the specific completed/null state observed alongside the receipt
+ // may be paired with it. Both bot comments must remain unchanged, and neither
+ // may hide an intervening/newer review request or another bot status. A state
+ // with findings, a pending status, missing flags, or a changed pair fails.
  function assertFreshReceipt(snapshot){
-  assertFreshEvidence(snapshot,latest.c,"Clean Codex receipt");
-  requireCondition(latestReview(snapshot,sha)===undefined,"Codex structured state changed during evidence collection");
+  assertFreshEvidence(snapshot,latest.c,"Clean Codex receipt",state?.c.id);
+  const current=latestReviewEntry(snapshot,sha);
+  if(state===undefined){
+   requireCondition(current===undefined,"Codex structured state changed during evidence collection");
+  }else{
+   requireCondition(current?.c.id===state.c.id&&completedUnknown(current.review),
+    "Codex structured state changed during evidence collection");
+   assertFreshEvidence(snapshot,state.c,"Completed unknown Codex state",latest.c.id);
+  }
  }
  assertFreshReceipt(issueComments);
  const resolved=await read("commits/"+latest.match[1]);
