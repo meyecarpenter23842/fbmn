@@ -23,6 +23,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2 # compare PR merge commit to its base for PostgreSQL runtime test
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -35,6 +36,401 @@ jobs:
         run: npm run typecheck
       - name: Unit and foundation smoke tests
         run: npm test
+      - name: Execute PostgreSQL rehearsal fingerprint on isolated empty database
+        if: github.event_name == 'pull_request'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if git diff --quiet HEAD^1 HEAD -- backend/postgresql/ tests/vps-rehearsal-acceptance.test.mjs tests/neon-auth-reader-acl.test.mjs .github/workflows/ci.yml; then
+            echo 'No PostgreSQL acceptance changes; skip isolated runtime test.'
+            exit 0
+          fi
+          name="fbmn-pg-fingerprint-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --network none \
+            -e POSTGRES_DB=fbmn_rehearsal -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -e 'POSTGRES_INITDB_ARGS=--locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8' \
+            postgres:18.7 -c listen_addresses='' >/dev/null
+          for attempt in $(seq 1 60); do
+            if docker exec "$name" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres -d fbmn_rehearsal' >/dev/null 2>&1; then break; fi
+            if [ "$attempt" -eq 60 ]; then docker logs "$name"; exit 1; fi
+            sleep 1
+          done
+          # Execute the exact committed DO block on real PostgreSQL, not only the SELECT or a regex.
+          # An empty disposable DB must fail for missing expected schema objects, not alias resolution.
+          output=$(mktemp)
+          if docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/verify-rehearsal-schema-fingerprint.sql > "$output" 2>&1; then
+            cat "$output"; echo 'ERROR: empty database unexpectedly accepted'; exit 1
+          fi
+          cat "$output"
+          grep -Fq 'Rehearsal schema differs from exact Neon structural snapshot (39 category mismatches)' "$output"
+          test "$(grep -Fc 'Schema drift ' "$output")" -eq 39
+          if grep -Eq 'record .* is not assigned yet|column reference .* is ambiguous' "$output"; then exit 1; fi
+          echo 'PostgreSQL 18.7 fingerprint runtime negative test PASS'
+          # Diagnostics on the same isolated empty database must report all 691 missing constraints.
+          docker exec -i "$name" psql -X -qAt -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/diagnose-rehearsal-constraint-drift.sql > "$output"
+          test "$(wc -l < "$output")" -eq 50
+          test "$(grep -Ec '^691\|' "$output")" -eq 50
+          test "$(grep -Fc '|missing|' "$output")" -eq 50
+          echo 'PostgreSQL constraint diagnostics runtime test PASS'
+          # Actual restored CHECK fixture; runs only in the disposable CI database.
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
+          CREATE SCHEMA fbmn_catalog;
+          CREATE TABLE fbmn_catalog.skus (
+            sku_cong_ty text,
+            CONSTRAINT skus_sku_cong_ty_check CHECK (
+              length(sku_cong_ty) >= 1 AND length(sku_cong_ty) <= 80
+              AND sku_cong_ty = TRIM(BOTH FROM sku_cong_ty)
+              AND sku_cong_ty !~ '[[:cntrl:]]'
+            )
+          );
+          SQL
+          if docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/verify-rehearsal-schema-fingerprint.sql > "$output" 2>&1; then
+            echo 'ERROR: incomplete fixture unexpectedly accepted'; exit 1
+          fi
+          grep -Fq 'Schema drift fbmn_catalog.constraint: expected count=94 md5=46c89b916e9b0cefa005619b8c3dbe69, actual count=1 md5=d897fe7e2debc955391cb9129dd1c532' "$output"
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
+          ALTER TABLE fbmn_catalog.skus DROP CONSTRAINT skus_sku_cong_ty_check;
+          ALTER TABLE fbmn_catalog.skus ADD CONSTRAINT skus_sku_cong_ty_check CHECK (
+            length(sku_cong_ty) >= 1 AND length(sku_cong_ty) <= 79
+            AND sku_cong_ty = TRIM(BOTH FROM sku_cong_ty)
+            AND sku_cong_ty !~ '[[:cntrl:]]'
+          );
+          SQL
+          if docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal < backend/postgresql/verify-rehearsal-schema-fingerprint.sql > "$output" 2>&1; then
+            echo 'ERROR: changed CHECK unexpectedly accepted'; exit 1
+          fi
+          grep -Fq 'Schema drift fbmn_catalog.constraint: expected count=94' "$output"
+          if grep -Fq 'actual count=1 md5=d897fe7e2debc955391cb9129dd1c532' "$output"; then
+            echo 'ERROR: altered limit normalized as equivalent'; exit 1
+          fi
+          echo 'Reviewed CHECK restore form and changed bound runtime tests PASS'
+          # Real CEO ACL fixture and membership regressions, isolated from all live data.
+          ceo_psql() {
+            docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal "$@"
+          }
+          ceo_psql <<'SQL'
+          CREATE ROLE fbmn_ceo_push_login NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
+          CREATE ROLE ci_ceo_login LOGIN NOINHERIT;
+          CREATE ROLE ci_ceo_group NOLOGIN NOINHERIT;
+          CREATE SCHEMA fbmn_admin;
+          CREATE SCHEMA fbmn_catalog_private;
+          GRANT USAGE ON SCHEMA fbmn_admin,fbmn_catalog_private TO fbmn_ceo_push_login;
+          CREATE TABLE fbmn_admin.principal_permissions(id int);
+          CREATE TABLE fbmn_admin.principals(auth_subject text,role text,enabled boolean,private_note text);
+          GRANT SELECT ON fbmn_admin.principal_permissions TO fbmn_ceo_push_login;
+          GRANT SELECT (auth_subject,role,enabled) ON fbmn_admin.principals TO fbmn_ceo_push_login;
+          CREATE TABLE fbmn_catalog_private.chat_conversations(session_id text,created_at timestamptz,updated_at timestamptz,private_note text);
+          CREATE TABLE fbmn_catalog_private.chat_turns(id int,session_id text,created_at timestamptz,private_note text);
+          CREATE TABLE fbmn_catalog_private.contact_requests(id int,status text,created_at timestamptz,private_note text);
+          CREATE TABLE fbmn_catalog_private.outsourcing_requests(id int,status text,created_at timestamptz,private_note text);
+          GRANT SELECT (session_id,created_at,updated_at) ON fbmn_catalog_private.chat_conversations TO fbmn_ceo_push_login;
+          GRANT SELECT (id,session_id,created_at) ON fbmn_catalog_private.chat_turns TO fbmn_ceo_push_login;
+          GRANT SELECT (id,status,created_at) ON fbmn_catalog_private.contact_requests,fbmn_catalog_private.outsourcing_requests TO fbmn_ceo_push_login;
+          CREATE TABLE fbmn_catalog_private.ceo_ads_approvals(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_ads_audit(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_ads_connections(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_ads_drafts(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_gsc_oauth_grants(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_inbox_reads(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_mail_catalog(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_mail_scan(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_push_delivery_receipts(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_push_events(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_push_subscriptions(id int);
+          CREATE TABLE fbmn_catalog_private.ceo_request_reads(id int);
+          GRANT SELECT,INSERT,UPDATE ON fbmn_catalog_private.ceo_ads_approvals,fbmn_catalog_private.ceo_mail_catalog TO fbmn_ceo_push_login;
+          GRANT SELECT,INSERT ON fbmn_catalog_private.ceo_ads_audit TO fbmn_ceo_push_login;
+          GRANT SELECT,INSERT,UPDATE,DELETE ON fbmn_catalog_private.ceo_ads_connections,fbmn_catalog_private.ceo_ads_drafts,fbmn_catalog_private.ceo_gsc_oauth_grants,fbmn_catalog_private.ceo_inbox_reads,fbmn_catalog_private.ceo_push_events,fbmn_catalog_private.ceo_push_subscriptions TO fbmn_ceo_push_login;
+          GRANT SELECT,UPDATE ON fbmn_catalog_private.ceo_mail_scan TO fbmn_ceo_push_login;
+          GRANT SELECT,INSERT,DELETE ON fbmn_catalog_private.ceo_push_delivery_receipts,fbmn_catalog_private.ceo_request_reads TO fbmn_ceo_push_login;
+          CREATE SEQUENCE fbmn_catalog_private.ceo_ads_audit_id_seq;
+          GRANT USAGE,SELECT ON SEQUENCE fbmn_catalog_private.ceo_ads_audit_id_seq TO fbmn_ceo_push_login;
+          SQL
+          verify_ceo_acl() {
+            ceo_psql "$@" < backend/postgresql/verify-rehearsal-ceo-acl.sql
+          }
+          reject_ceo_acl() {
+            local expected="$1"
+            shift
+            if verify_ceo_acl "$@" > "$output" 2>&1; then
+              echo 'ERROR: unsafe CEO ACL accepted'; exit 1
+            fi
+            if ! grep -Fq "$expected" "$output"; then cat "$output"; exit 1; fi
+            if grep -Fq 'role ACL matches reviewed source inventory' "$output"; then exit 1; fi
+          }
+          verify_ceo_acl > "$output" 2>&1
+          grep -Fq 'CEO NOLOGIN role ACL matches reviewed source inventory' "$output"
+          for options in 'INHERIT FALSE, SET TRUE' 'INHERIT TRUE, SET FALSE' 'INHERIT FALSE, SET FALSE'; do
+            ceo_psql -c "GRANT fbmn_ceo_push_login TO ci_ceo_login WITH $options"
+            reject_ceo_acl 'Unexpected login role with CEO membership'
+            ceo_psql -c 'REVOKE fbmn_ceo_push_login FROM ci_ceo_login'
+            ceo_psql -c "GRANT fbmn_ceo_push_login TO ci_ceo_group WITH $options"
+            ceo_psql -c "GRANT ci_ceo_group TO ci_ceo_login WITH $options"
+            reject_ceo_acl 'Unexpected login role with CEO membership'
+            ceo_psql -c 'REVOKE ci_ceo_group FROM ci_ceo_login'
+            ceo_psql -c 'REVOKE fbmn_ceo_push_login FROM ci_ceo_group'
+          done
+          ceo_psql -c 'GRANT ci_ceo_group TO fbmn_ceo_push_login'
+          reject_ceo_acl 'Unexpected CEO role attributes or membership'
+          ceo_psql -c 'REVOKE ci_ceo_group FROM fbmn_ceo_push_login'
+          ceo_psql -c 'ALTER ROLE fbmn_ceo_push_login LOGIN'
+          reject_ceo_acl 'Unexpected CEO role attributes or membership'
+          reject_ceo_acl 'Invalid CEO expected LOGIN mode' -v ceo_acl_expect_login=invalid
+          verify_ceo_acl -v ceo_acl_expect_login=on > "$output" 2>&1
+          grep -Fq 'CEO LOGIN role ACL matches reviewed source inventory' "$output"
+          ceo_psql -c 'GRANT fbmn_ceo_push_login TO ci_ceo_login WITH INHERIT FALSE, SET TRUE'
+          reject_ceo_acl 'Unexpected login role with CEO membership' -v ceo_acl_expect_login=on
+          ceo_psql -c 'REVOKE fbmn_ceo_push_login FROM ci_ceo_login'
+          verify_ceo_acl -v ceo_acl_expect_login=on > "$output" 2>&1
+          grep -Fq 'CEO LOGIN role ACL matches reviewed source inventory' "$output"
+          ceo_psql <<'SQL'
+          DROP SCHEMA fbmn_admin CASCADE;
+          DROP SCHEMA fbmn_catalog_private CASCADE;
+          DROP ROLE ci_ceo_login,ci_ceo_group,fbmn_ceo_push_login;
+          SQL
+          echo 'CEO exact ACL runtime and direct/transitive login membership tests PASS (no network)'
+          # Auth FDW security guard: real PostgreSQL catalogs, no network, no real secrets.
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal <<'SQL'
+          CREATE ROLE neondb_owner NOLOGIN;
+          CREATE SCHEMA fbmn_admin;
+          CREATE SCHEMA futurebook;
+          CREATE FUNCTION fbmn_admin.user01_list_staff(text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          CREATE FUNCTION fbmn_admin.user01_save_staff(text,text,text,boolean,text[],text[],integer) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          CREATE FUNCTION futurebook.activate_staging_customer_request(uuid,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          CREATE FUNCTION futurebook.approve_staging_customer_request(uuid,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+          SQL
+          auth_psql() {
+            docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d fbmn_rehearsal \
+              -v neon_auth_host=ep-ci-fixture.region.neon.tech -v neon_auth_branch_id=br-ci-fixture "$@"
+          }
+          # Use psql -f so the bootstrap's relative include resolves inside the container.
+          docker cp backend/postgresql "$name:/tmp/fbmn-pg-sql"
+          # Reject pre-existing owner membership even before the bridge exists.
+          auth_psql -c "CREATE ROLE ci_auth_login LOGIN NOINHERIT"
+          auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
+          if auth_psql -f /tmp/fbmn-pg-sql/rehearsal-neon-auth-bridge.sql > "$output" 2>&1; then
+            echo 'ERROR: unsafe Auth owner membership accepted at creation'; exit 1
+          fi
+          grep -Fq 'Unexpected login role with Auth FDW owner membership' "$output"
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
+          auth_psql -f /tmp/fbmn-pg-sql/rehearsal-neon-auth-bridge.sql
+          auth_psql -c "CREATE USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (user 'fbmn_vps_auth_reader', password 'ci-placeholder-not-a-secret')"
+          # Positive local guard only: do not attempt a remote connection.
+          { sed '/^SET LOCAL ROLE neondb_owner;/,$d' backend/postgresql/verify-rehearsal-neon-auth.sql; echo 'ROLLBACK;'; } | auth_psql > "$output" 2>&1
+          grep -Fq 'Auth FDW local security configuration PASS' "$output"
+          reject_auth() {
+            local expected="$1"
+            if auth_psql < backend/postgresql/verify-rehearsal-neon-auth.sql > "$output" 2>&1; then
+              echo 'ERROR: drifted FDW accepted'; exit 1
+            fi
+            grep -Fq "$expected" "$output"
+            if grep -Fq 'Auth FDW local security configuration PASS' "$output"; then
+              echo 'ERROR: unsafe FDW passed local guard'; exit 1
+            fi
+          }
+          # Default PUBLIC EXECUTE on the five extension helpers must be removed
+          # on bootstrap and on an already-provisioned rehearsal DB.
+          test "$(auth_psql -qAt -c "SELECT count(*) FROM pg_proc p JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e' JOIN pg_extension e ON e.oid=d.refobjid WHERE e.extname='postgres_fdw' AND has_function_privilege('ci_auth_login',p.oid,'EXECUTE')")" = 0
+          auth_psql -c 'GRANT EXECUTE ON FUNCTION public.postgres_fdw_disconnect_all() TO PUBLIC'
+          reject_auth 'Unexpected postgres_fdw routine grants'
+          auth_psql -c 'GRANT EXECUTE ON FUNCTION public.postgres_fdw_disconnect_all() TO ci_auth_login'
+          if auth_psql -f /tmp/fbmn-pg-sql/harden-rehearsal-fdw-acl.sql > "$output" 2>&1; then
+            echo 'ERROR: unexpected explicit grant silently revoked'; exit 1
+          fi
+          grep -Fq 'Unexpected explicit postgres_fdw routine grants' "$output"
+          test "$(auth_psql -qAt -c "SELECT has_function_privilege('ci_auth_login','public.postgres_fdw_disconnect_all()','EXECUTE')")" = t
+          auth_psql -c 'REVOKE EXECUTE ON FUNCTION public.postgres_fdw_disconnect_all() FROM ci_auth_login'
+          auth_psql -f /tmp/fbmn-pg-sql/harden-rehearsal-fdw-acl.sql
+          auth_psql -f /tmp/fbmn-pg-sql/harden-rehearsal-fdw-acl.sql
+          test "$(auth_psql -qAt -c "SELECT has_function_privilege('ci_auth_login','public.postgres_fdw_disconnect_all()','EXECUTE')")" = f
+          # Actual foreign SELECT as the non-superuser mapping owner, over a
+          # local Unix socket with SCRAM in this disposable network-none DB.
+          # No password_required override and no connection to Neon.
+          auth_psql <<'SQL'
+          CREATE ROLE ci_fdw_source_reader LOGIN PASSWORD 'ci-fixture-only-not-a-secret';
+          CREATE SCHEMA ci_fdw_source;
+          CREATE TABLE ci_fdw_source.identity_fixture(id integer);
+          INSERT INTO ci_fdw_source.identity_fixture VALUES (1);
+          GRANT USAGE ON SCHEMA ci_fdw_source TO ci_fdw_source_reader;
+          GRANT SELECT ON ci_fdw_source.identity_fixture TO ci_fdw_source_reader;
+          CREATE SCHEMA ci_fdw_local AUTHORIZATION neondb_owner;
+          CREATE SERVER ci_fdw_loopback FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '/var/run/postgresql',dbname 'fbmn_rehearsal',port '5432',updatable 'false');
+          GRANT USAGE ON FOREIGN SERVER ci_fdw_loopback TO neondb_owner;
+          CREATE USER MAPPING FOR neondb_owner SERVER ci_fdw_loopback OPTIONS (user 'ci_fdw_source_reader',password 'ci-fixture-only-not-a-secret');
+          CREATE FOREIGN TABLE ci_fdw_local.identity_fixture(id integer) SERVER ci_fdw_loopback OPTIONS (schema_name 'ci_fdw_source',table_name 'identity_fixture');
+          ALTER FOREIGN TABLE ci_fdw_local.identity_fixture OWNER TO neondb_owner;
+          SQL
+          docker exec -u postgres "$name" sh -c 'set -e; f="$PGDATA/pg_hba.conf"; { printf "%s\n" "local fbmn_rehearsal ci_fdw_source_reader scram-sha-256"; cat "$f"; } > "$f.tmp"; mv "$f.tmp" "$f"'
+          auth_psql -c 'SELECT pg_reload_conf()'
+          sleep 1
+          test "$(auth_psql -qAt -c "SET ROLE neondb_owner; SELECT count(*) FROM ci_fdw_local.identity_fixture")" = 1
+          auth_psql <<'SQL'
+          DROP SCHEMA ci_fdw_local CASCADE;
+          DROP SERVER ci_fdw_loopback CASCADE;
+          DROP SCHEMA ci_fdw_source CASCADE;
+          DROP ROLE ci_fdw_source_reader;
+          SQL
+          echo 'FDW exact helper ACL hardening and non-superuser foreign SELECT runtime PASS (local socket only)'
+          # SET-only direct and transitive membership are not captured by NOLOGIN
+          # or by checking just effective inherited table privileges.
+          auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
+          reject_auth 'Unexpected login role with Auth FDW owner membership'
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
+          auth_psql -c "CREATE ROLE ci_auth_group NOLOGIN NOINHERIT"
+          auth_psql -c "GRANT neondb_owner TO ci_auth_group WITH INHERIT FALSE, SET TRUE"
+          auth_psql -c "GRANT ci_auth_group TO ci_auth_login WITH INHERIT FALSE, SET TRUE"
+          reject_auth 'Unexpected login role with Auth FDW owner membership'
+          auth_psql -c "REVOKE ci_auth_group FROM ci_auth_login"
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_group"
+          auth_psql -c "GRANT neondb_owner TO ci_auth_login WITH INHERIT TRUE, SET FALSE"
+          reject_auth 'Unexpected login role with Auth FDW owner membership'
+          auth_psql -c "REVOKE neondb_owner FROM ci_auth_login"
+          # Same name/type/nullability but wrong collation must be rejected.
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN email TYPE text COLLATE pg_catalog."C"'
+          reject_auth 'Unexpected Auth FDW column definition or options'
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN email TYPE text COLLATE pg_catalog."default"'
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN name TYPE text COLLATE pg_catalog."C"'
+          reject_auth 'Unexpected Auth FDW column definition or options'
+          auth_psql -c 'ALTER FOREIGN TABLE neon_auth."user" ALTER COLUMN name TYPE text COLLATE pg_catalog."default"'
+          for item in 'sslmode|require|verify-full' 'sslrootcert|/tmp/untrusted.pem|/etc/ssl/certs/ca-certificates.crt' 'dbname|otherdb|neondb' 'port|5433|5432' 'updatable|true|false' 'truncatable|true|false' 'connect_timeout|9|3'; do
+            IFS='|' read -r option bad good <<< "$item"
+            auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (SET $option '$bad')"
+            reject_auth 'Unexpected Auth FDW server options'
+            auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (SET $option '$good')"
+          done
+          auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (ADD hostaddr '127.0.0.1')"
+          reject_auth 'Unexpected Auth FDW server options'
+          auth_psql -c "ALTER SERVER fbmn_neon_auth OPTIONS (DROP hostaddr)"
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" OPTIONS (SET table_name 'other')"
+          reject_auth 'Unexpected Auth FDW foreign table options or owner'
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" OPTIONS (SET table_name 'user')"
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" ALTER COLUMN email OPTIONS (ADD column_name 'other')"
+          reject_auth 'Unexpected Auth FDW column definition or options'
+          auth_psql -c "ALTER FOREIGN TABLE neon_auth.\"user\" ALTER COLUMN email OPTIONS (DROP column_name)"
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (ADD password_required 'false')"
+          reject_auth 'Unexpected Auth FDW mapping options or reader identity'
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (DROP password_required)"
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (SET user 'wrong_reader')"
+          reject_auth 'Unexpected Auth FDW mapping options or reader identity'
+          auth_psql -c "ALTER USER MAPPING FOR neondb_owner SERVER fbmn_neon_auth OPTIONS (SET user 'fbmn_vps_auth_reader')"
+          auth_psql -c "CREATE USER MAPPING FOR PUBLIC SERVER fbmn_neon_auth OPTIONS (user 'wrong_reader')"
+          reject_auth 'Expected exactly one non-PUBLIC owner mapping'
+          auth_psql -c "DROP USER MAPPING FOR PUBLIC SERVER fbmn_neon_auth"
+          { sed '/^SET LOCAL ROLE neondb_owner;/,$d' backend/postgresql/verify-rehearsal-neon-auth.sql; echo 'ROLLBACK;'; } | auth_psql > "$output" 2>&1
+          grep -Fq 'Auth FDW local security configuration PASS' "$output"
+          echo 'Auth FDW complete local security options runtime tests PASS (no network)'
+          # Test the exact SOURCE reader script, not just the local bridge.
+          # Separate database on the same disposable, network-isolated PG18.7 container.
+          # neondb_owner needs CREATEROLE only for this synthetic source fixture.
+          docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+          ALTER ROLE neondb_owner CREATEROLE;
+          CREATE DATABASE neondb OWNER neondb_owner TEMPLATE template0;
+          SQL
+          reader_psql() {
+            docker exec -i "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d neondb "$@"
+          }
+          reader_psql <<'SQL'
+          SET ROLE neondb_owner;
+          CREATE SCHEMA neon_auth;
+          CREATE TABLE neon_auth."user" (
+            id uuid NOT NULL, name text NOT NULL, email text NOT NULL,
+            "emailVerified" boolean NOT NULL, private_note text
+          );
+          CREATE SCHEMA fbmn_catalog;
+          CREATE TABLE fbmn_catalog.categories(id integer);
+          CREATE SEQUENCE fbmn_catalog.category_seq;
+          CREATE FUNCTION fbmn_catalog.unexpected_routine() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+          REVOKE EXECUTE ON FUNCTION fbmn_catalog.unexpected_routine() FROM PUBLIC;
+          GRANT USAGE ON SCHEMA fbmn_catalog TO PUBLIC;
+          SQL
+          run_reader_prepare() {
+            { printf 'SET ROLE neondb_owner;\n'; cat backend/postgresql/neon-auth-reader.prepare.sql; } | reader_psql
+          }
+          reject_reader() {
+            local expected="$1"
+            if run_reader_prepare > "$output" 2>&1; then
+              echo 'ERROR: unsafe source reader accepted'; exit 1
+            fi
+            if ! grep -Fq "$expected" "$output"; then cat "$output"; exit 1; fi
+            test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_vps_auth_reader'")" = 0
+          }
+          # A PUBLIC sequence grant must fail for the intended ACL reason, not
+          # the previous 42809 error caused by scanning ordinary tables.
+          reader_psql -c 'GRANT USAGE ON SEQUENCE fbmn_catalog.category_seq TO PUBLIC'
+          reject_reader 'Unexpected non-system sequence privileges'
+          reader_psql -c 'REVOKE USAGE ON SEQUENCE fbmn_catalog.category_seq FROM PUBLIC'
+          reader_psql -c 'GRANT SELECT ON fbmn_catalog.categories TO PUBLIC'
+          reject_reader 'Unexpected non-system relation privileges'
+          reader_psql -c 'REVOKE SELECT ON fbmn_catalog.categories FROM PUBLIC'
+          reader_psql -c 'GRANT SELECT (private_note) ON neon_auth."user" TO PUBLIC'
+          reject_reader 'Unexpected Auth column access'
+          reader_psql -c 'REVOKE SELECT (private_note) ON neon_auth."user" FROM PUBLIC'
+          reader_psql -c 'GRANT EXECUTE ON FUNCTION fbmn_catalog.unexpected_routine() TO PUBLIC'
+          reject_reader 'Unexpected callable non-system routines'
+          reader_psql -c 'REVOKE EXECUTE ON FUNCTION fbmn_catalog.unexpected_routine() FROM PUBLIC'
+          # The reviewed source script must now commit successfully with ordinary
+          # tables AND a sequence present, without granting full table access.
+          run_reader_prepare
+          test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_vps_auth_reader' AND NOT rolcanlogin AND NOT rolinherit")" = 1
+          test "$(reader_psql -qAt -c "SELECT has_table_privilege('fbmn_vps_auth_reader','neon_auth.\"user\"','SELECT')")" = f
+          test "$(reader_psql -qAt -c "SELECT count(*) FROM pg_attribute WHERE attrelid='neon_auth.\"user\"'::regclass AND attnum>0 AND NOT attisdropped AND has_column_privilege('fbmn_vps_auth_reader',attrelid,attnum,'SELECT')")" = 4
+          echo 'Neon Auth source reader exact SQL runtime and negative ACL tests PASS (no network)'
+          # Exact manifest runtime tests, disposable PostgreSQL only.
+          bash -n backend/postgresql/backup/backup-live.sh
+          docker exec "$name" psql -X -U postgres -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE fbmn_live TEMPLATE template0'
+          manifest_psql() {
+            docker exec -i "$name" psql -X -qAt -F '|' -U postgres -v ON_ERROR_STOP=1 -d fbmn_live "$@"
+          }
+          if manifest_psql < backend/postgresql/capture-business-manifest.sql > "$output" 2>&1; then
+            echo 'Empty manifest accepted'; exit 1
+          fi
+          grep -Fq 'Unexpected business object inventory' "$output"
+          manifest_psql <<'SQL'
+          DO $manifest_fixture$
+          DECLARE item record; i integer;
+          BEGIN
+            FOR item IN SELECT * FROM (VALUES
+              ('fbmn_admin',8,3,0),('fbmn_catalog',9,3,0),
+              ('fbmn_catalog_private',46,14,0),('fbmn_public',8,0,23),('futurebook',13,0,0)
+            ) AS e(s,t,q,v) LOOP
+              EXECUTE format('CREATE SCHEMA %I',item.s);
+              FOR i IN 1..item.t LOOP EXECUTE format('CREATE TABLE %I.t%s(id integer, note text)',item.s,i); END LOOP;
+              FOR i IN 1..item.q LOOP EXECUTE format('CREATE SEQUENCE %I.s%s',item.s,i); END LOOP;
+              FOR i IN 1..item.v LOOP EXECUTE format('CREATE VIEW %I.v%s AS SELECT * FROM %I.t1',item.s,i,item.s); END LOOP;
+            END LOOP;
+          END $manifest_fixture$;
+          INSERT INTO fbmn_admin.t1 VALUES(2,'b'),(1,'a'),(1,'a');
+          SQL
+          before_manifest=$(mktemp); after_manifest=$(mktemp)
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$before_manifest"
+          test "$(grep -c '^OBJECT|' "$before_manifest")" = 104
+          test "$(grep -c '^SCHEMA|' "$before_manifest")" = 5
+          test "$(wc -l < "$before_manifest")" = 109
+          # Same multiset despite insertion order; duplicate count is significant.
+          manifest_psql -c "TRUNCATE fbmn_admin.t1; INSERT INTO fbmn_admin.t1 VALUES(1,'a'),(2,'b'),(1,'a')"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          cmp -s "$before_manifest" "$after_manifest"
+          manifest_psql -c "DELETE FROM fbmn_admin.t1; INSERT INTO fbmn_admin.t1 VALUES(1,'a'),(2,'b'); SELECT nextval('fbmn_catalog.s1')"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          test "$(grep '^SCHEMA|fbmn_admin|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_admin|' "$after_manifest")"
+          test "$(grep '^SCHEMA|fbmn_catalog|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_catalog|' "$after_manifest")"
+          test "$(grep '^SCHEMA|futurebook|' "$before_manifest")" = "$(grep '^SCHEMA|futurebook|' "$after_manifest")"
+          # PostgreSQL arrays with identical elements but different lower bounds
+          # must not compare equal. Composite output also keeps NULL distinct
+          # from empty string and quotes delimiters in text values.
+          manifest_psql -c "ALTER TABLE fbmn_admin.t1 ADD COLUMN ordering text[]; UPDATE fbmn_admin.t1 SET ordering = ARRAY['a','b']"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$before_manifest"
+          manifest_psql -c "UPDATE fbmn_admin.t1 SET ordering = '[0:1]={a,b}'::text[]"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          test "$(grep '^SCHEMA|fbmn_admin|' "$before_manifest")" != "$(grep '^SCHEMA|fbmn_admin|' "$after_manifest")"
+          test "$(grep '^SCHEMA|futurebook|' "$before_manifest")" = "$(grep '^SCHEMA|futurebook|' "$after_manifest")"
+          manifest_psql -c "UPDATE fbmn_admin.t1 SET ordering = ARRAY['a','b']"
+          manifest_psql < backend/postgresql/capture-business-manifest.sql > "$after_manifest"
+          cmp -s "$before_manifest" "$after_manifest"
+          rm -f "$before_manifest" "$after_manifest"
+          echo 'Live business manifest runtime tests PASS (104 objects; row multiset, sequence drift, array bounds)'
       - name: Build Next.js
         run: npm run build
         env:
@@ -49,6 +445,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2 # verify rehearsal PR head and merge-tree identity
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -59,6 +456,37 @@ jobs:
       - name: Bundle Worker without deploying
         run: npx --no-install wrangler deploy --dry-run --outdir ../../.tmp-worker-bundle
         working-directory: backend/public-api
+      - name: Bundle isolated rehearsal Public HTTP Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.http-rehearsal.jsonc --outdir ../../.tmp-public-http-rehearsal-bundle
+        working-directory: backend/public-api
+      - name: Publish exact PR 132 rehearsal Public HTTP bundle (no deploy)
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.repository == 'meyecarpenter23842/fbmn' &&
+          github.event.pull_request.number == 132 &&
+          github.event.pull_request.head.repo.full_name == 'meyecarpenter23842/fbmn' &&
+          github.event.pull_request.head.ref == 'db/postgresql-vps-migration'
+        env:
+          REVIEWED_HEAD_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        working-directory: backend/public-api
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^2)" = "$REVIEWED_HEAD_CANDIDATE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$REVIEWED_HEAD_CANDIDATE^{tree}")"
+          dir="../../.tmp-public-http-rehearsal-bundle"
+          mapfile -t modules < <(find "$dir" -type f \( -name '*.js' -o -name '*.mjs' \) -print)
+          test "${#modules[@]}" -eq 1
+          test "$(find "$dir" -type f ! -name '*.js' ! -name '*.mjs' ! -name '*.map' ! -name 'README.md' | wc -l)" -eq 0
+          file="${modules[0]}"
+          bytes="$(wc -c < "$file")"
+          test "$bytes" -gt 0 && test "$bytes" -lt 1000000
+          digest="$(sha256sum "$file" | cut -d' ' -f1)"
+          prefix="FBMN_REHEARSAL_PUBLIC"
+          printf '%s_HEAD=%s\n%s_BYTES=%s\n%s_SHA256=%s\n' "$prefix" "$REVIEWED_HEAD_CANDIDATE" "$prefix" "$bytes" "$prefix" "$digest"
+          printf '%s_BUNDLE_START\n' "$prefix"
+          gzip -n -c -9 "$file" | base64 -w0 | fold -w 3500 | sed "s/^/${prefix}_GZIP_B64:/"
+          printf '\n%s_BUNDLE_END\n' "$prefix"
       - name: Publish reviewed public bundle handoff (main only; no deploy)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
@@ -87,6 +515,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2 # verify rehearsal PR head and merge-tree identity
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -97,6 +526,49 @@ jobs:
       - name: Bundle Admin Worker without deploying
         run: npm run build:check
         working-directory: backend/admin-api
+      - name: Bundle isolated rehearsal CEO DB Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.ceo-rehearsal.jsonc --outdir ../../.tmp-ceo-db-worker-bundle
+        working-directory: backend/admin-api
+      - name: Bundle isolated rehearsal OPS Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.ops-rehearsal.jsonc --outdir ../../.tmp-ops-worker-bundle
+        working-directory: backend/admin-api
+      - name: Bundle isolated rehearsal Admin HTTP Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.http-rehearsal.jsonc --outdir ../../.tmp-admin-http-rehearsal-bundle
+        working-directory: backend/admin-api
+      - name: Publish exact PR 132 rehearsal Worker bundles (no deploy)
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.repository == 'meyecarpenter23842/fbmn' &&
+          github.event.pull_request.number == 132 &&
+          github.event.pull_request.head.repo.full_name == 'meyecarpenter23842/fbmn' &&
+          github.event.pull_request.head.ref == 'db/postgresql-vps-migration'
+        env:
+          REVIEWED_HEAD_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        working-directory: backend/admin-api
+        shell: bash
+        run: |
+          set -euo pipefail
+          # CI runs on the merge ref. Never hand off a bundle whose tree differs
+          # from the actual PR head to which the later Codex review will apply.
+          test "$(git rev-parse HEAD^2)" = "$REVIEWED_HEAD_CANDIDATE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$REVIEWED_HEAD_CANDIDATE^{tree}")"
+          for target in ceo ops admin; do
+            dir="../../.tmp-$target-db-worker-bundle"
+            if [[ "$target" == ops ]]; then dir="../../.tmp-ops-worker-bundle"; fi
+            if [[ "$target" == admin ]]; then dir="../../.tmp-admin-http-rehearsal-bundle"; fi
+            mapfile -t modules < <(find "$dir" -type f \( -name '*.js' -o -name '*.mjs' \) -print)
+            test "${#modules[@]}" -eq 1
+            test "$(find "$dir" -type f ! -name '*.js' ! -name '*.mjs' ! -name '*.map' ! -name 'README.md' | wc -l)" -eq 0
+            file="${modules[0]}"
+            bytes="$(wc -c < "$file")"
+            test "$bytes" -gt 0 && test "$bytes" -lt 1000000
+            digest="$(sha256sum "$file" | cut -d' ' -f1)"
+            prefix="FBMN_REHEARSAL_${target^^}"
+            printf '%s_HEAD=%s\n%s_BYTES=%s\n%s_SHA256=%s\n' "$prefix" "$REVIEWED_HEAD_CANDIDATE" "$prefix" "$bytes" "$prefix" "$digest"
+            printf '%s_BUNDLE_START\n' "$prefix"
+            gzip -n -c -9 "$file" | base64 -w0 | fold -w 3500 | sed "s/^/${prefix}_GZIP_B64:/"
+            printf '\n%s_BUNDLE_END\n' "$prefix"
+          done
       - name: Publish audited bundle handoff (reviewed main only; no deploy)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: backend/admin-api

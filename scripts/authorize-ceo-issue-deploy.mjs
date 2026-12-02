@@ -3,7 +3,7 @@ import {appendFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
 const DEV="meyecarpenter23842/fbmn",UPSTREAM="alibaba240185/fbmn";
-const COMMANDS=new Map([["/deploy ceo preview","preview"],["/deploy ceo production","production"]]);
+const COMMANDS=new Map([["/deploy ceo preview","preview"],["/deploy ceo production","production"],["/stage db cutover","production"]]);
 const OWNERS=new Set(["meyecarpenter23842","alibaba240185"]);
 const JOBS=["quality","Build isolated public API Worker (dry run only)",
 "Build independent Admin frontend (dry run only)","Bundle Admin Worker (dry run only)","flutter","gateway"];
@@ -22,6 +22,7 @@ export function checksGreen(runs,names=JOBS){
 export function needsCeoBuildChecks(filenames){
  return (filenames||[]).some(p=>p.startsWith("apps/ceo/")||
   [".github/workflows/dl12a-ceo.yml",".github/workflows/dl12d-ceo-deploy.yml",
+   ".github/workflows/db-cutover-stage.yml",
    "docs/web-dl12a-ceo-flutter.md","docs/web-dl12d-ceo-vercel.md"].includes(p));
 }
 export function ownerSyncProof(comments,devSha,treeSha){
@@ -42,19 +43,90 @@ export function ownerSyncProof(comments,devSha,treeSha){
  proofs.sort((a,b)=>a.updated-b.updated||a.id-b.id);
  return proofs.at(-1);
 }
-export function latestReview(comments,sha){
+function latestReviewEntry(comments,sha){
  const out=[];
  for(const c of comments||[]){
   if(c.user?.login!=="chatgpt-codex-connector[bot]")continue;
   for(const m of (c.body||"").matchAll(/<!-- codex-review-state:v1 (\{[^\n]+\}) -->/g)){
    try{
     const review=JSON.parse(m[1]).code_review;
-    if(review?.commit_sha===sha)out.push({review,t:Date.parse(c.updated_at||c.created_at)||0,id:c.id});
+    if(review?.commit_sha===sha)out.push({review,c,t:Date.parse(c.updated_at||c.created_at)||0,id:c.id});
    }catch{}
   }
  }
  out.sort((a,b)=>a.t-b.t||a.id-b.id);
- return out.at(-1)?.review;
+ return out.at(-1);
+}
+export function latestReview(comments,sha){return latestReviewEntry(comments,sha)?.review;}
+const isCodexBot=c=>c?.user?.login==="chatgpt-codex-connector[bot]"&&c.user?.type==="Bot";
+const commentTime=c=>Date.parse(c.updated_at||c.created_at||"");
+const cleanState=r=>r?.status==="completed"&&r.has_any_findings===false&&r.has_unresolved_findings===false;
+// Staging only: the live connector now publishes a bot-authored review receipt
+// instead of the older structured state comment. Never substitute an Owner's
+// assertion or a passing CI run. Validate the receipt against exact Git data,
+// review submissions and original inline finding commits.
+export async function assertStageCodexReview(issueComments,sha,pr,read){
+ requireCondition(/^[a-f0-9]{40}$/.test(sha)&&Number.isInteger(pr)&&pr>0&&Array.isArray(issueComments),"Invalid review identity");
+ async function all(endpoint){
+  const out=[];
+  for(let page=1;page<=50;page++){
+   const group=await read(endpoint+"?per_page=100&page="+page);
+   requireCondition(Array.isArray(group),"Invalid Codex review evidence");
+   out.push(...group);
+   if(group.length<100)return out;
+  }
+  throw Error("Too many review records to authorize safely");
+ }
+ // Both evidence formats must survive the same latest-request and identity checks.
+ function assertFreshEvidence(snapshot,evidence,label){
+  requireCondition(Array.isArray(snapshot),"Invalid Codex issue comment evidence");
+  const evidenceTime=commentTime(evidence);
+  requireCondition(isCodexBot(evidence)&&Number.isFinite(evidenceTime)&&Number.isSafeInteger(evidence.id),
+   "Invalid Codex review evidence identity");
+  requireCondition(snapshot.some(c=>isCodexBot(c)&&c.id===evidence.id&&
+   c.body===evidence.body&&c.created_at===evidence.created_at&&c.updated_at===evidence.updated_at),
+   label+" changed or disappeared");
+  requireCondition(!snapshot.some(c=>commentTime(c)>=evidenceTime&&c.id!==evidence.id&&
+   (isCodexBot(c)||/^\s*@codex\s+(?:review|address)\b/im.test(c.body||""))&&
+   (commentTime(c)>evidenceTime||c.id>evidence.id)),"A newer Codex review is pending or not clean");
+ }
+ const state=latestReviewEntry(issueComments,sha);
+ if(state!==undefined){
+  requireCondition(cleanState(state.review),"Codex has outstanding findings");
+  function assertFreshState(snapshot){
+   assertFreshEvidence(snapshot,state.c,"Clean Codex structured state");
+   const current=latestReviewEntry(snapshot,sha);
+   requireCondition(current?.c.id===state.c.id&&cleanState(current.review),
+    "Codex structured state changed during evidence collection");
+  }
+  assertFreshState(issueComments);
+  assertFreshState(await all("issues/"+pr+"/comments"));
+  return;
+ }
+ const receiptPattern=/^<!-- codex-review-receipt:v1 -->\s*\nCodex Review: Didn't find any major issues\.[^\r\n]*\r?\n\r?\n\*\*Reviewed commit:\*\* \x60([a-f0-9]{9,40})\x60(?:\r?\n|$)/;
+ const candidates=issueComments.filter(isCodexBot).map(c=>({c,match:receiptPattern.exec(c.body||"")}))
+  .filter(x=>x.match&&sha.startsWith(x.match[1])&&Number.isFinite(commentTime(x.c)))
+  .sort((a,b)=>commentTime(a.c)-commentTime(b.c)||a.c.id-b.c.id);
+ const latest=candidates.at(-1);
+ requireCondition(!!latest,"No exact-head clean Codex receipt");
+ // Any subsequent review request or bot status can supersede this receipt.
+ function assertFreshReceipt(snapshot){
+  assertFreshEvidence(snapshot,latest.c,"Clean Codex receipt");
+  requireCondition(latestReview(snapshot,sha)===undefined,"Codex structured state changed during evidence collection");
+ }
+ assertFreshReceipt(issueComments);
+ const resolved=await read("commits/"+latest.match[1]);
+ requireCondition(resolved?.sha===sha,"Codex receipt commit abbreviation does not resolve to exact head");
+ const reviews=await all("pulls/"+pr+"/reviews"),findings=await all("pulls/"+pr+"/comments");
+ // GitHub can move commit_id forward when an older inline comment remains
+ // attached to a changed file. original_commit_id identifies the reviewed code.
+ // Be conservative: any Codex review submission/finding on this head blocks the
+ // receipt fallback; fix findings on a new commit rather than override them.
+ requireCondition(!reviews.some(r=>isCodexBot(r)&&(!r.commit_id||r.commit_id===sha))&&
+  !findings.some(c=>isCodexBot(c)&&(!c.original_commit_id&&!c.commit_id||(c.original_commit_id||c.commit_id)===sha)),
+  "Codex review submissions or findings exist on this exact head");
+ // Re-read all issue comment pages after collecting review evidence.
+ assertFreshReceipt(await all("issues/"+pr+"/comments"));
 }
 async function gh(token,path){
  const res=await fetch("https://api.github.com/"+path,{headers:{
@@ -63,6 +135,31 @@ async function gh(token,path){
   redirect:"error",signal:AbortSignal.timeout(15000)});
  requireCondition(res.ok,"GitHub API HTTP "+res.status);
  return res.json();
+}
+// A created-event payload is not continuing authorization after a withdrawal.
+// Keep the endpoint fixed and do not log comment text or tokens.
+export async function verifyLiveStageCommand(env,fetcher=fetch){
+ requireCondition(env.GITHUB_REPOSITORY===DEV&&env.DEPLOY_COMMAND==="/stage db cutover"&&
+  String(env.ISSUE_NUMBER)==="72"&&env.IS_PULL_REQUEST==="false"&&OWNERS.has(String(env.REQUESTED_BY||"").toLowerCase()),
+  "Invalid cutover staging command context");
+ const id=String(env.STAGE_COMMENT_ID||"");
+ const created=env.STAGE_COMMENT_CREATED_AT,updated=env.STAGE_COMMENT_UPDATED_AT;
+ requireCondition(/^[1-9][0-9]*$/.test(id)&&typeof created==="string"&&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(created)&&created===updated&&env.GH_TOKEN,
+  "Missing or edited cutover staging command");
+ let c;
+ try{
+  const res=await fetcher("https://api.github.com/repos/"+DEV+"/issues/comments/"+id,{
+   method:"GET",headers:{Authorization:"Bearer "+env.GH_TOKEN,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},
+   redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)});
+  requireCondition(res.ok,"Comment unavailable");
+  c=await res.json();
+ }catch{throw Error("Cutover staging command unavailable or withdrawn");}
+ requireCondition(String(c?.id)===id&&c.issue_url==="https://api.github.com/repos/"+DEV+"/issues/72"&&
+  String(c.user?.login||"").toLowerCase()===String(env.REQUESTED_BY).toLowerCase()&&
+  c.user?.type==="User"&&c.body==="/stage db cutover"&&c.created_at===created&&c.updated_at===updated,
+  "Cutover staging command changed or withdrawn");
+ return true;
 }
 async function changedFiles(token,pr){
  const result=[];
@@ -87,6 +184,7 @@ export async function authorize(env=process.env){
  requireCondition(token&&env.GITHUB_REPOSITORY_OWNER==="meyecarpenter23842","Invalid trusted workflow context");
  const target=approveCommand({repo:env.GITHUB_REPOSITORY,issue:env.ISSUE_NUMBER,
   actor:env.REQUESTED_BY,command:env.DEPLOY_COMMAND,pr:env.IS_PULL_REQUEST==="true"});
+ if(env.DEPLOY_COMMAND==="/stage db cutover")await verifyLiveStageCommand(env);
  const issue=await gh(token,"repos/"+DEV+"/issues/72");
  requireCondition(issue.state==="open"&&!issue.pull_request,"Control issue closed");
  const devRef=await gh(token,"repos/"+DEV+"/git/ref/heads/main");
@@ -134,9 +232,13 @@ export async function authorize(env=process.env){
   .sort((a,b)=>b.id-a.id)[0];
  requireCondition(mainRun?.status==="completed"&&mainRun.conclusion==="success",
   "Latest dev main CI must be green");
- const review=latestReview(await comments(token,reviewed.number),head);
- requireCondition(review?.status==="completed"&&review.has_any_findings===false&&
-  review.has_unresolved_findings===false,"Codex has outstanding findings");
+ const reviewComments=await comments(token,reviewed.number);
+ if(env.DEPLOY_COMMAND==="/stage db cutover"){
+  await assertStageCodexReview(reviewComments,head,reviewed.number,path=>gh(token,"repos/"+DEV+"/"+path));
+ }else{
+  requireCondition(cleanState(latestReview(reviewComments,head)),"Codex has outstanding findings");
+ }
+ if(env.DEPLOY_COMMAND==="/stage db cutover")await verifyLiveStageCommand(env);
  return {sha:devSha,tree,target,pr:reviewed.number,upstream:upSha,proofType};
 }
 async function run(){

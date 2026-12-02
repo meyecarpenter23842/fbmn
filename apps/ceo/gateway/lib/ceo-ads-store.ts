@@ -1,7 +1,7 @@
 import "server-only";
 import {withPushDb} from "./ceo-push-db";
 import {encryptSecret,decryptSecret} from "./ceo-gsc-oauth.mjs";
-import type {PoolClient} from "pg";
+import type {CeoDbClient} from "./ceo-push-db";
 export type AdsConnection={subject:string;refreshToken:string;customerId:string|null;
  loginCustomerId:string|null;currency:string|null;timeZone:string|null;name:string|null};
 type ConnectionRow={owner_subject:string;ciphertext:string;customer_id:string|null;
@@ -77,7 +77,7 @@ export async function auditAds(owner:string,actor:string,action:string,
   [owner,actor,action,customer,JSON.stringify(details),status,requestId]));
 }
 // Fail closed: no Google mutations until an audited, atomic one-use approval flow is deployed.
-export async function withAdsApprovalLock<T>(key:string,work:(db:PoolClient)=>Promise<T>):Promise<T>{
+export async function withAdsApprovalLock<T>(key:string,work:(db:CeoDbClient)=>Promise<T>):Promise<T>{
  return withPushDb(async db=>{
   await db.query("BEGIN");
   try{

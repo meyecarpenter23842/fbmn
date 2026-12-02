@@ -3,10 +3,10 @@ import { createRemoteJWKSet } from "jose";
 import { verifyManagedNeonJwt } from "./verify-jwt.mjs";
 import { Client } from "pg";
 import { createAdminApi } from "./handler.mjs";
+import { loadActorSnapshot } from "./actor-snapshot.mjs";
+import {assertDatabaseIdentity,configuredDatabase} from "../shared/database-identity.mjs";
 
-const ACCOUNT = "SELECT role::text AS role, enabled FROM fbmn_admin.principals WHERE auth_subject = $1";
 const SCOPES = "SELECT channel_code FROM fbmn_admin.principal_channels WHERE auth_subject = $1 ORDER BY channel_code";
-const STAFF_PERMISSIONS = "SELECT permission_key FROM fbmn_admin.principal_permissions WHERE auth_subject=$1 ORDER BY permission_key";
 const CHANNELS = "SELECT code, label FROM fbmn_admin.channels ORDER BY code";
 const AUDIT = "INSERT INTO fbmn_admin.audit_events (auth_subject, action, outcome) VALUES ($1, $2, $3)";
 const unavailable = () => new Response(JSON.stringify({error:{code:"service_unavailable",message:"Yêu cầu không thể xử lý."}}),{
@@ -17,13 +17,14 @@ function httpsUrl(input) {
   catch { return false; }
 }
 // This Worker is NOT the public API or the legacy B2B Auth Worker.
-export function createAdminStagingWorker({ createDbClient = opts => new Client(opts), fetchJwks = createRemoteJWKSet }) {
+export function createAdminStagingWorker({ createDbClient = opts => new Client(opts), fetchJwks = createRemoteJWKSet, rehearsal = false }) {
   // Worker-instance cache keeps the remote JWKS resolver/key cooldown across requests.
   // Only configured URLs are accepted; prevent growth if stage config rotates.
   const jwksCache = new Map();
   return {
     async fetch(request, env) {
       if (!env?.ADMIN_HYPERDRIVE?.connectionString || env.EXPECTED_ADMIN_DB_ROLE !== "fbmn_admin_http_staging" ||
+          !configuredDatabase(env.EXPECTED_DB_NAME,rehearsal) ||
           !httpsUrl(env.NEON_AUTH_JWKS_URL) || !httpsUrl(env.NEON_AUTH_ISSUER) ||
           !httpsUrl(env.NEON_AUTH_AUDIENCE) || !env.ADMIN_ALLOWED_ORIGINS ||
           // Require an exact branch-scoped JWKS; no untrusted key sources.
@@ -49,22 +50,14 @@ export function createAdminStagingWorker({ createDbClient = opts => new Client(o
         });
         try {
           await client.connect();
-          const result = await client.query("SELECT current_user AS role_name");
-          if (result.rows?.[0]?.role_name !== env.EXPECTED_ADMIN_DB_ROLE) throw new Error("Unsafe database identity");
+          await assertDatabaseIdentity(client,env.EXPECTED_ADMIN_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
           return await work(client);
         } finally { await client.end(); }
       };
       const api = createAdminApi({
         allowedOrigins: env.ADMIN_ALLOWED_ORIGINS.split(",").map(s => s.trim()).filter(Boolean),
         verifyToken: token => verifyManagedNeonJwt(token, jwks, env.NEON_AUTH_ISSUER),
-        loadActor: subject => db(async client => {
-          const result = await client.query(ACCOUNT,[subject]);
-          if (result.rows.length !== 1) return null;
-          const scopes = await client.query(SCOPES,[subject]);
-          const permissions=await client.query(STAFF_PERMISSIONS,[subject]);
-          return { role: result.rows[0].role, enabled:result.rows[0].enabled,
-            channels:scopes.rows.map(r=>r.channel_code),permissions:permissions.rows.map(r=>r.permission_key) };
-        }),
+        loadActor: subject => db(client => loadActorSnapshot(client,subject)),
         listChannels: (subject, isAdmin) => db(async client => {
           const rows = await client.query(CHANNELS);
           if (isAdmin) return rows.rows;
@@ -80,7 +73,13 @@ export function createAdminStagingWorker({ createDbClient = opts => new Client(o
         catalogueBookR2: env.CATALOGUE_MEDIA_R2,
         cmsPublicSurfaceReady: env.ADMIN_CMS_PUBLIC_READY==="true",
       });
-      return api.fetch(request);
+      const response=await api.fetch(request);
+      if(response.status===200&&request.method==="GET"&&new URL(request.url).pathname==="/v1/admin/session"&&env.EXPECTED_DB_NAME!==undefined){
+       const headers=new Headers(response.headers);
+       headers.set("X-FBMN-Database-Name",env.EXPECTED_DB_NAME);
+       return new Response(response.body,{status:response.status,headers});
+      }
+      return response;
     }
   };
 }

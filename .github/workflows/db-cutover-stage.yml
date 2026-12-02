@@ -1,0 +1,254 @@
+name: Stage coordinated DB cutover (no production activation)
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  checks: read
+  actions: read
+
+jobs:
+  authorize:
+    if: >-
+      github.repository == 'meyecarpenter23842/fbmn' &&
+      github.event.issue.number == 72 &&
+      github.event.issue.pull_request == null &&
+      (github.event.comment.user.login == 'alibaba240185' ||
+       github.event.comment.user.login == 'meyecarpenter23842') &&
+      github.event.comment.body == '/stage db cutover'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      sha: ${{ steps.auth.outputs.sha }}
+      target: ${{ steps.auth.outputs.target }}
+      pr: ${{ steps.auth.outputs.pr }}
+    steps:
+      - name: Load trusted authorizer from main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Require pending cutover and exact staging command
+        run: node scripts/prepare-db-cutover-release.mjs --phase-only
+      - name: Verify Owner, control Issue, required CI, Codex and synchronized source trees
+        id: auth
+        run: node scripts/authorize-ceo-issue-deploy.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+
+  deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
+    name: Build and stage Admin, Public and CEO without activating them
+    needs: authorize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: ceo-release
+    env:
+      CLOUDFLARE_ACCOUNT_ID: b6ea0f0aebc80950df1b4768c430c8df
+      VERCEL_ORG_ID: team_hUFtVIsg2fKzwGlfi2Lrw1du
+      VERCEL_PROJECT_ID: prj_aR7k1l9K9CRhIE7Ao1yAaIKnL26B
+      VERCEL_CLI_VERSION: '65.14.0'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout the approved development main commit, not PR source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - name: Revalidate sync, CI and review before accessing secrets
+        run: node scripts/authorize-ceo-issue-deploy.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - name: Analyze, test and build Flutter Web
+        working-directory: apps/ceo/flutter
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build web --release --pwa-strategy=none --base-href=/ceo/
+          ! grep -E -q 'serviceWorkerSettings: \\{' build/web/flutter_bootstrap.js
+          grep -Fq '_flutter.loader.load();' build/web/flutter_bootstrap.js
+      - name: Include Flutter PWA in same-origin CEO gateway
+        run: |
+          set -euo pipefail
+          mkdir -p apps/ceo/gateway/public/ceo
+          cp -a apps/ceo/flutter/build/web/. apps/ceo/gateway/public/ceo/
+          test -s apps/ceo/gateway/public/ceo/index.html
+          test -s apps/ceo/gateway/public/ceo/main.dart.js
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify Owner gateway
+        working-directory: apps/ceo/gateway
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run lint
+          npm run typecheck
+          npm test
+      - name: Require existing GitHub Vercel token secret
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: test -n "$VERCEL_TOKEN" || { echo 'GitHub secret VERCEL_TOKEN missing'; exit 1; }
+      - name: Install approved Vercel CLI
+        run: npm install -g "vercel@$VERCEL_CLI_VERSION" --no-audit --no-fund
+      - name: Link only the CEO project at monorepo root
+        run: |
+          mkdir -p .vercel
+          printf '{"orgId":"%s","projectId":"%s"}\n' "$VERCEL_ORG_ID" "$VERCEL_PROJECT_ID" > .vercel/project.json
+      - name: Build the two reviewed Worker modules without credentials
+        run: |
+          set -euo pipefail
+          npm install --prefix backend/admin-api --no-audit --no-fund
+          npm install --prefix backend/public-api --no-audit --no-fund
+          npm run build:check --prefix backend/admin-api
+          (cd backend/public-api && npx --no-install wrangler deploy --dry-run --outdir ../../.tmp-worker-bundle)
+      - name: Revalidate live Owner command immediately before production environment pull
+        run: node scripts/authorize-ceo-issue-deploy.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+      - name: Pull selected CEO Vercel environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          set -euo pipefail
+          vercel pull --yes --environment="$DEPLOY_TARGET" --scope alibaba240185
+      - name: Verify pending state, exact source, old traffic and protected CEO production environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+        run: node scripts/prepare-db-cutover-release.mjs --preflight
+      - name: Vercel build reviewed Flutter plus Next gateway
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          FBMN_CEO_PREBUILT: '1'
+        run: vercel build --prod --scope alibaba240185
+      - name: Final verification that main still matches upstream
+        run: node scripts/authorize-ceo-issue-deploy.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+      - name: Upload only inactive Worker versions using the version API
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+        run: node scripts/prepare-db-cutover-release.mjs --stage-workers
+      - name: Recheck old production aliases before CEO staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+        run: node scripts/prepare-db-cutover-release.mjs --preflight
+      - name: Stage protected CEO deployment without assigning domains
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+        run: |
+          set -euo pipefail
+          node scripts/prepare-db-cutover-release.mjs --preflight
+          url="$(vercel deploy --prebuilt --prod --skip-domain --yes --scope alibaba240185 --meta fbmnCutoverSha="$FBMN_RELEASE_SHA")"
+          DEPLOY_URL="$url" node --input-type=module -e '
+            const u = new URL(process.env.DEPLOY_URL);
+            if (u.protocol !== "https:" || u.origin !== process.env.DEPLOY_URL ||
+                !u.hostname.endsWith(".vercel.app")) process.exit(1);
+          '
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+      - name: Verify exact staged CEO build and unchanged production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+          DEPLOY_COMMAND: ${{ github.event.comment.body }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          STAGE_COMMENT_ID: ${{ github.event.comment.id }}
+          STAGE_COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+          STAGE_COMMENT_UPDATED_AT: ${{ github.event.comment.updated_at }}
+          STAGED_CEO_URL: ${{ steps.stage.outputs.url }}
+        run: node scripts/prepare-db-cutover-release.mjs --verify-ceo

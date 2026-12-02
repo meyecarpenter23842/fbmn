@@ -10,10 +10,6 @@ permissions:
   checks: read
   actions: read
 
-concurrency:
-  group: fbmn-ceo-issue-release
-  cancel-in-progress: false
-
 jobs:
   authorize:
     if: >-
@@ -36,6 +32,8 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Reject independent releases during database cutover
+        run: node scripts/assert-db-release-alignment.mjs --phase-only
       - name: Verify Owner, control Issue, required CI, Codex and synchronized source trees
         id: auth
         run: node scripts/authorize-ceo-issue-deploy.mjs
@@ -47,6 +45,10 @@ jobs:
           IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
 
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Deploy only fbmn-ceo
     needs: authorize
     runs-on: ubuntu-24.04
@@ -143,6 +145,14 @@ jobs:
           DEPLOY_COMMAND: ${{ github.event.comment.body }}
           IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
           EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+        run: node scripts/assert-db-release-alignment.mjs ceo
       - name: Deploy only CEO project to approved target
         id: publish
         env:

@@ -1,0 +1,454 @@
+name: FBMN OPS deploy by control Issue comment
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+  checks: read
+# Serialize all authorized publish jobs with the same repo-wide production lock.
+jobs:
+  authorize:
+    if: >-
+      github.run_attempt == '1' &&
+      github.repository == 'meyecarpenter23842/fbmn' &&
+      github.event.issue.number == 131 &&
+      github.event.issue.pull_request == null &&
+      (github.event.comment.body == '/deploy website production' ||
+       github.event.comment.body == '/deploy admin production' ||
+       github.event.comment.body == '/deploy admin worker staging' ||
+       github.event.comment.body == '/deploy public worker staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      target: ${{ steps.gate.outputs.target }}
+      pr_number: ${{ steps.gate.outputs.pr_number }}
+    steps:
+      - name: Checkout trusted default-branch event commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reject independent releases during database cutover
+        run: node scripts/assert-db-release-alignment.mjs --phase-only
+      - name: Authorize current collaborator and exact reviewed synchronized main
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+        run: node scripts/authorize-ops-release.mjs authorize
+
+  website:
+    if: needs.authorize.outputs.target == 'website-stage'
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
+    name: Deploy approved commit
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+    env:
+      VERCEL_ORG_ID: team_hUFtVIsg2fKzwGlfi2Lrw1du
+      VERCEL_PROJECT_ID: prj_PlxssxAIqvTWCgOzX2SAc81dRCGq
+      VERCEL_CLI_VERSION: '63.1.2'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout authorized SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Ensure token is configured
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          test -n "$VERCEL_TOKEN" || { echo 'VERCEL_TOKEN secret missing'; exit 1; }
+      - name: Install pinned CLI
+        run: npm install -g "vercel@${VERCEL_CLI_VERSION}" --no-audit --no-fund
+      - name: Link only Website Vercel project
+        run: |
+          mkdir -p .vercel
+          printf '{"orgId":"%s","projectId":"%s"}\n' "$VERCEL_ORG_ID" "$VERCEL_PROJECT_ID" > .vercel/project.json
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Pull production env
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production
+      - name: Build production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --prod
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs web
+      - name: Stage production without attaching domain
+        id: prod
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="$(vercel deploy --prebuilt --prod --skip-domain)"
+          DEPLOY_URL="$url" node --input-type=module -e 'const u = new URL(process.env.DEPLOY_URL); if (u.protocol !== "https:" || !u.hostname.endsWith(".vercel.app")) process.exit(1)'
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Publish release summary
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+          TARGET: production
+          PROD_URL: ${{ steps.prod.outputs.url }}
+        run: |
+          echo "### Manual website deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "Target: $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Requester: $GITHUB_ACTOR" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL: $PROD_URL" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$TARGET" == production ]]; then
+            echo "Status: STAGED ONLY, no production domain promotion." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  admin:
+    if: needs.authorize.outputs.target == 'admin-production'
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
+    name: Build, stage and promote only fbmn-admin
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+    env:
+      VERCEL_ORG_ID: team_hUFtVIsg2fKzwGlfi2Lrw1du
+      VERCEL_PROJECT_ID: prj_zfE2VTQuZJkEgOzOfJdokQsk5VZS
+      VERCEL_CLI_VERSION: '65.4.0'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout exact authorized main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - name: Use Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Verify checkout and prevent stale branch release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          current="$(GH_TOKEN="$GH_TOKEN" node --input-type=module -e '
+            const r=await fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/git/ref/heads/main",{
+              headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});
+            if(!r.ok)process.exit(1);
+            console.log((await r.json()).object?.sha||"");
+          ')"
+          test "$current" = "$APPROVED_SHA" || { echo "main advanced; deployment canceled"; exit 1; }
+      - name: Install pinned Vercel CLI (no secret in install step)
+        run: npm install -g "vercel@${VERCEL_CLI_VERSION}" --no-audit --no-fund
+      - name: Link only Admin Vercel project
+        run: |
+          mkdir -p .vercel
+          printf '{"orgId":"%s","projectId":"%s"}\n' "$VERCEL_ORG_ID" "$VERCEL_PROJECT_ID" > .vercel/project.json
+      - name: Validate production environment token
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: test -n "$VERCEL_TOKEN" || { echo 'VERCEL_TOKEN missing from GitHub Environment production'; exit 1; }
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Pull Admin production environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production
+      - name: Build Admin with production environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --prod
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs admin
+      - name: Stage Admin production without promoting domain yet
+        id: staged
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="$(vercel deploy --prebuilt --prod --skip-domain)"
+          DEPLOY_URL="$url" node --input-type=module -e '
+            const v=new URL(process.env.DEPLOY_URL);
+            if(v.protocol!=="https:"||!v.hostname.endsWith(".vercel.app"))process.exit(1);
+          '
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Verify main has not changed before domain promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            const r=await fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/git/ref/heads/main",{
+              headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});
+            if(!r.ok||(await r.json()).object?.sha!==process.env.APPROVED_SHA)
+              throw new Error("main advanced: refusing to promote stale deployment");
+          '
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs admin
+      - name: Promote staged Admin to production alias
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          STAGED_URL: ${{ steps.staged.outputs.url }}
+        run: vercel promote "$STAGED_URL" --yes
+      - name: Publish release summary
+        env:
+          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          RELEASE_PR: ${{ needs.authorize.outputs.pr_number }}
+          RELEASE_URL: ${{ steps.staged.outputs.url }}
+        run: |
+          {
+            echo '### Futurebook Admin production deployment'
+            echo 'Project: fbmn-admin (not fbmn-web)'
+            echo "Approved PR: #$RELEASE_PR"
+            echo "Approved commit: $RELEASE_SHA"
+            echo "Staged build: $RELEASE_URL"
+            echo 'Published domain: https://fbmn-admin.vercel.app/'
+            echo 'Trigger: authorized collaborator comment on OPS Issue #131'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  admin-worker:
+    if: needs.authorize.outputs.target == 'admin-worker-live'
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
+    name: Deploy only restricted Admin Worker STAGING
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+    env:
+      CLOUDFLARE_ACCOUNT_ID: b6ea0f0aebc80950df1b4768c430c8df
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout exact approved main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - name: Use Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install pinned Admin Worker dependencies without Cloudflare secrets
+        run: npm install --prefix backend/admin-api --no-audit --no-fund --no-package-lock
+      - name: Run staging Worker test and dry-run build without secrets
+        run: npm run build:check --prefix backend/admin-api
+      - name: Verify main has not advanced
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: |
+          node --input-type=module -e '
+            const response=await fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/git/ref/heads/main",{
+              headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});
+            if(!response.ok||(await response.json()).object?.sha!==process.env.APPROVED_SHA)
+              throw new Error("main changed: refusing stale staging deployment");
+          '
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs worker
+      - name: Deploy only the existing staging worker and preserve its configured bindings
+        working-directory: backend/admin-api
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Missing CLOUDFLARE_API_TOKEN GitHub secret'; exit 1; }
+          npx --no-install wrangler deploy --config wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Publish exact staging release evidence
+        env:
+          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          RELEASE_PR: ${{ needs.authorize.outputs.pr_number }}
+        run: |
+          {
+            echo "### Futurebook Admin Worker STAGING only"
+            echo "Worker: futurebook-mien-nam-admin-api-staging"
+            echo "Approved PR: #$RELEASE_PR"
+            echo "Commit: $RELEASE_SHA"
+            echo "Live Admin Worker release (historical staging name). No database migration or Public Worker change."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  public-worker:
+    if: needs.authorize.outputs.target == 'public-worker-live'
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
+    name: Deploy existing Public Worker STAGING without replacing bindings
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+    env:
+      CLOUDFLARE_ACCOUNT_ID: b6ea0f0aebc80950df1b4768c430c8df
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout exact approved main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - name: Use Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install pinned public Worker dependencies
+        run: npm install --prefix backend/public-api --no-audit --no-fund --no-package-lock
+      - name: Validate Worker source and current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: |
+          node --check backend/public-api/staging-worker.mjs
+          node --check backend/public-api/handler.mjs
+          node --check backend/public-api/read-model.mjs
+          node --input-type=module -e '
+            const r=await fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/git/ref/heads/main",{
+              headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});
+            if(!r.ok||(await r.json()).object?.sha!==process.env.APPROVED_SHA)
+              throw new Error("main changed; refuse stale Worker deploy");
+          '
+      - name: Recheck Issue authorization, exact reviewed main and upstream sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          FBMN_OPS_RELEASE_ENABLED: ${{ vars.FBMN_OPS_RELEASE_ENABLED }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ needs.authorize.outputs.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/authorize-ops-release.mjs recheck
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs worker
+      - name: Deploy only the existing public Worker with verified live vars
+        working-directory: backend/public-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Missing CLOUDFLARE_API_TOKEN'; exit 1; }
+          npx --no-install wrangler deploy --config wrangler.jsonc
+      - name: Release evidence
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+        run: |
+          echo "Public Worker: futurebook-mien-nam-public-api-staging" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Production DB migration must be independently verified before this deployment." >> "$GITHUB_STEP_SUMMARY"

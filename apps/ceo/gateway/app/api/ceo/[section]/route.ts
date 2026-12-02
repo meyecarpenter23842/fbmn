@@ -31,7 +31,7 @@ export async function GET(request:Request,context:{params:Promise<{section:strin
    if(ids===null)return fail(503,"service_unavailable");
    try{
     const kind=section==="contact-requests"?"contact":"outsourcing";
-    const rows=ids.length===0?[]:(await withPushDb(db=>db.query(
+    const rows=ids.length===0?[]:(await withPushDb(db=>db.query<{id:string;viewed_at:string|Date}>(
      "SELECT request_id::text AS id,viewed_at FROM fbmn_catalog_private.ceo_request_reads "+
      "WHERE owner_subject=$1 AND kind=$2 AND request_id=ANY($3::uuid[])",
      [gate.subject,kind,ids]))).rows;

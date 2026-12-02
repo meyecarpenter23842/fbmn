@@ -1,0 +1,23 @@
+// Retired HTTP/CEO rehearsal binding. Compile-only; no live database ID.
+// Do not redeploy with historical rehearsal IDs: they now target fbmn_live.
+// A future rehearsal requires its own independently approved fbmn_rehearsal configuration.
+{
+  "name": "fbmn-ceo-db-rehearsal",
+  "main": "./ceo-db-rehearsal-entry.mjs",
+  "compatibility_date": "2026-10-29",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "ratelimits": [
+    {
+      "name": "CEO_RATE_LIMITER",
+      "namespace_id": "2026120102",
+      "simple": {
+        "limit": 100,
+        "period": 60
+      }
+    }
+  ]
+}

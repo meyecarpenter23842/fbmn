@@ -1,0 +1,19 @@
+[Unit]
+Description=Futurebook isolated live candidate encrypted backup to R2
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+UMask=0077
+StateDirectory=fbmn-db-backup
+StateDirectoryMode=0700
+ExecStart=/usr/local/libexec/fbmn-backup-live
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/fbmn-backup /usr/local/libexec/fbmn-capture-business-manifest.sql
+TimeoutStartSec=10min

@@ -10,10 +10,6 @@ permissions:
   issues: read
   pull-requests: read
 
-concurrency:
-  group: fbmn-web-comment-deploy
-  cancel-in-progress: false
-
 jobs:
   authorize:
     name: Validate owner / PR / CI
@@ -33,6 +29,9 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Reject independent releases during database cutover
+        if: github.event.comment.body == '/deploy production'
+        run: node scripts/assert-db-release-alignment.mjs --phase-only
       - name: Validate request against GitHub API
         id: auth
         run: node scripts/authorize-deploy.mjs
@@ -43,6 +42,10 @@ jobs:
           DEPLOY_COMMAND: ${{ github.event.comment.body }}
 
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Deploy approved commit
     needs: authorize
     runs-on: ubuntu-latest
@@ -91,6 +94,14 @@ jobs:
           url="$(vercel deploy --prebuilt)"
           DEPLOY_URL="$url" node --input-type=module -e 'const u = new URL(process.env.DEPLOY_URL); if (u.protocol !== "https:" || !u.hostname.endsWith(".vercel.app")) process.exit(1)'
           echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        if: needs.authorize.outputs.target == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs web
       - name: Stage production without attaching domain
         if: needs.authorize.outputs.target == 'production'
         id: prod

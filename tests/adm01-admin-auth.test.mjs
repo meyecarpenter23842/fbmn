@@ -87,7 +87,10 @@ test("Admin Cloudflare config is staging-only, least-privilege and does not cach
   assert.equal(conf.name,"futurebook-mien-nam-admin-api-staging");
   assert.equal(conf.workers_dev,true);
   assert.equal(conf.routes,undefined);
-  assert.deepEqual(conf.hyperdrive,[{binding:"ADMIN_HYPERDRIVE",id:"fb85a0f952de42f4a21cd8e3c7a9bf8b"}]);
+  assert.deepEqual(conf.hyperdrive,[{binding:"ADMIN_HYPERDRIVE",id:"424c1a1470184416821817fc74d742f7"},{binding:"CEO_HYPERDRIVE",id:"ce187373580a4577ad65604dc4aa9bc0"}]);
+  assert.equal(conf.vars.EXPECTED_DB_NAME,"fbmn_live");
+  assert.equal(conf.preview_urls,false);
+  assert.ok(conf.ratelimits.some(x=>x.name==="CEO_RATE_LIMITER"&&x.namespace_id==="2026120201"));
   assert.equal(conf.vars.EXPECTED_ADMIN_DB_ROLE,"fbmn_admin_http_staging");
   assert.ok(conf.vars.ADMIN_ALLOWED_ORIGINS.includes("fbmn-admin-g19nfukpu-alibaba240185.vercel.app"));
   assert.ok(conf.vars.NEON_AUTH_JWKS_URL.startsWith("https://"));

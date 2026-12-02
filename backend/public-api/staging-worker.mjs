@@ -1,3 +1,4 @@
+import {assertDatabaseIdentity,configuredDatabase} from "../shared/database-identity.mjs";
 import { createPublicApi } from "./handler.mjs";
 import { createReadModel, PUBLIC_READ_QUERIES } from "./read-model.mjs";
 import { handlePublicCatalogueRequest } from "./catalogue-books-public.mjs";
@@ -20,17 +21,14 @@ const DECORATIVE_KEY = "banners/G04/backdrop-v1.webp";
 const error = (status,code) => new Response(JSON.stringify({error:{code,message:"Yêu cầu không thể xử lý."}}),
   {status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 
-export function createStagingWorker({createDbClient}) {
+export function createStagingWorker({createDbClient,rehearsal=false}) {
   if (typeof createDbClient !== "function") throw new Error("Missing DB driver");
   async function readModel(env,read) {
     const client = createDbClient({connectionString:env.HYPERDRIVE.connectionString,
       connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
     try {
       await client.connect();
-      const identity = await client.query("SELECT current_user AS role_name");
-      if (identity.rows?.length !== 1 || identity.rows[0].role_name !== env.EXPECTED_DB_ROLE) {
-        throw new Error("Unsafe database role");
-      }
+      await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
       const model = createReadModel(async (sql,args=[])=>{
         if (!ALLOWED_SQL.has(sql)) throw new Error("Unapproved SQL");
         return (await client.query(sql,args)).rows;
@@ -46,6 +44,7 @@ export function createStagingWorker({createDbClient}) {
       if (!env?.HYPERDRIVE?.connectionString ||
           typeof env.RATE_LIMITER?.limit !== "function" ||
           env.EXPECTED_DB_ROLE !== requiredRole ||
+          !configuredDatabase(env.EXPECTED_DB_NAME,rehearsal) ||
           typeof env.PUBLIC_ALLOWED_ORIGINS !== "string") return error(503,"service_unavailable");
       const url=new URL(request.url);
       const isDecorative=url.pathname===DECORATIVE_ROUTE;
@@ -73,13 +72,13 @@ export function createStagingWorker({createDbClient}) {
       try {
         const origins=env.PUBLIC_ALLOWED_ORIGINS.split(",").map(s=>s.trim()).filter(Boolean);
         if(url.pathname==="/v1/public/chat"){
-          if(typeof env.CHATBOT_GATEWAY?.chat!=="function"||typeof env.OUTSOURCING_RATE_LIMITER?.limit!=="function"||
+          if(typeof env.CHATBOT_GATEWAY?.chatForDatabase!=="function"||typeof env.OUTSOURCING_RATE_LIMITER?.limit!=="function"||
              !/^[0-9a-f]{64}$/.test(env.DL6_PROXY_SECRET||""))return error(503,"chat_unavailable");
           return handleChat({request,allowedOrigins:origins,
             verifyProxy:(req,payload)=>verifyIntakeProof(env.DL6_PROXY_SECRET,req.headers,payload),
             limitVisitor:visitor=>env.OUTSOURCING_RATE_LIMITER.limit({key:"dl10b:"+visitor}),
             limitGlobal:()=>env.RATE_LIMITER.limit({key:"dl10b-global"}),
-            chat:(data,visitor)=>env.CHATBOT_GATEWAY.chat(data,visitor)});
+            chat:(data,visitor)=>env.CHATBOT_GATEWAY.chatForDatabase(data,visitor,env.EXPECTED_DB_NAME)});
         }
         if(url.pathname===OUTSOURCING_ROUTE){
           if(env.PUBLIC_DL6_ENABLED!=="true"||typeof env.OUTSOURCING_RATE_LIMITER?.limit!=="function"||
@@ -92,8 +91,7 @@ export function createStagingWorker({createDbClient}) {
               const client=createDbClient({connectionString:env.HYPERDRIVE.connectionString,
                 connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
               try{await client.connect();
-                const identity=await client.query("SELECT current_user AS role_name");
-                if(identity.rows?.[0]?.role_name!==env.EXPECTED_DB_ROLE)throw Error("Unsafe database role");
+                await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
                 await client.query("SELECT fbmn_public.submit_outsourcing_request($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                   [data.name,data.email,data.phone,data.productType,data.specifications,
                    data.quantity,data.desiredDate,data.details,data.consent]);
@@ -111,8 +109,7 @@ export function createStagingWorker({createDbClient}) {
               const client=createDbClient({connectionString:env.HYPERDRIVE.connectionString,
                 connectionTimeoutMillis:3500,query_timeout:3500,statement_timeout:3500});
               try{await client.connect();
-                const identity=await client.query("SELECT current_user AS role_name");
-                if(identity.rows?.[0]?.role_name!==env.EXPECTED_DB_ROLE)throw Error("Unsafe database role");
+                await assertDatabaseIdentity(client,env.EXPECTED_DB_ROLE,env.EXPECTED_DB_NAME,rehearsal);
                 await client.query("SELECT fbmn_public.submit_contact_request($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                   [data.name,data.company,data.email,data.phone,data.province,data.customerGroup,data.interests,data.message,data.consent]);
               }finally{await client.end();}

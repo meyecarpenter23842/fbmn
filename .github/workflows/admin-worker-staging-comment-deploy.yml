@@ -10,10 +10,6 @@ permissions:
   issues: read
   pull-requests: read
 
-concurrency:
-  group: fbmn-admin-worker-staging-owner-release
-  cancel-in-progress: false
-
 jobs:
   authorize:
     name: Authorize exact reviewed main commit
@@ -32,6 +28,8 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Reject independent releases during database cutover
+        run: node scripts/assert-db-release-alignment.mjs --phase-only
       - name: Validate Owner, merged PR, exact green main CI and clean Codex
         id: gate
         run: node scripts/authorize-admin-worker-staging.mjs
@@ -42,6 +40,10 @@ jobs:
           DEPLOY_COMMAND: ${{ github.event.comment.body }}
 
   deploy:
+    # Hold the shared lock across final verification and every publish step.
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
     name: Deploy only restricted Admin Worker STAGING
     needs: authorize
     runs-on: ubuntu-latest
@@ -76,6 +78,13 @@ jobs:
             if(!response.ok||(await response.json()).object?.sha!==process.env.APPROVED_SHA)
               throw new Error("main changed: refusing stale staging deployment");
           '
+      - name: Assert reviewed DB cutover and current live deployment alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs worker
       - name: Deploy only the existing staging worker and preserve its configured bindings
         working-directory: backend/admin-api
         run: |

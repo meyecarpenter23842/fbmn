@@ -1,0 +1,36 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const read=p=>readFileSync(new URL("../backend/postgresql/"+p,import.meta.url),"utf8");
+test("live backup pins local peer identity and isolates encrypted live artifacts from rehearsal",()=>{
+ const s=read("backup/backup-live.sh"),service=read("backup/fbmn-backup-live.service");
+ assert.match(s,/^db=fbmn_live$/m);
+ assert.match(s,/^remote='fbmn-r2:fbmn-db-backup\/live'$/m);
+ assert.match(s,/PGHOST=\/var\/run\/postgresql PGPORT=5432 PGUSER=postgres/);
+ assert.match(s,/fbmn_live\|postgres\|postgres\|t\|18\|b\|C\.UTF-8\|1\|1/);
+ assert.match(s,/pg_dump --format=custom --no-password --lock-wait-timeout=5s --dbname="\$db"/);
+ assert.match(s,/--schema=fbmn_public --schema=futurebook \| age -R "\$recipients" -o "\$file"/);
+ assert.doesNotMatch(s,/--schema=neon_auth|--include-foreign-data|pg_restore|rclone.*delete|rclone.*sync/);
+ assert.match(s,/flock -n 9/);
+ assert.match(s,/cmp -s "\$work\/before\.manifest" "\$work\/after\.manifest"/);
+ assert.match(s,/rclone.*cat "\$remote\/\$name" \| sha256sum/);
+ assert.match(s,/rclone.*cat "\$remote\/\$name\.sha256" \| cmp -s/);
+ assert.match(s,/ln -- "\$file" "\$live\/\$name"/);
+ assert.match(s,/FBMN_LIVE_BACKUP_PASS/);
+ assert.match(service,/^User=postgres$/m);
+ assert.match(service,/^ExecStart=\/usr\/local\/libexec\/fbmn-backup-live$/m);
+});
+test("source and target use the same read-only 104-object manifest and never select Auth rows",()=>{
+ const s=read("capture-business-manifest.sql");
+ assert.match(s,/BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY/);
+ assert.match(s,/current_database\(\) NOT IN \('neondb','fbmn_live','fbmn_live_cutover_candidate'\)/);
+ assert.match(s,/Unexpected business object inventory/);
+ assert.match(s,/c\.relkind IN \('p','m','f'\) OR c\.relispartition/);
+ assert.match(s,/ROW\(t\.\*\)::text/);
+ assert.doesNotMatch(s,/to_jsonb\(t\)/);
+ assert.match(s,/string_agg\(row_hash,'' ORDER BY row_hash COLLATE "C"\)/);
+ assert.match(s,/jsonb_build_array\(last_value,is_called\)/);
+ assert.match(s,/FROM ONLY %I\.%I AS t/);
+ assert.doesNotMatch(s,/neon_auth\.|INSERT INTO|UPDATE [a-z_]|TRUNCATE TABLE|SETVAL\(/i);
+ assert.match(s,/\\gexec\nROLLBACK;/);
+});
