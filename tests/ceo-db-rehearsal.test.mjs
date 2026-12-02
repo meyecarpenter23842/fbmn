@@ -16,7 +16,7 @@ test("CEO rehearsal mode is explicit, isolated from production and provider muta
  assert.equal(ceoDbMode({}),"neon");
  assert.equal(ceoDbMode(env),"hyperdrive-rehearsal");
  for(const overrides of [{VERCEL_ENV:"production"},{FBMN_ADMIN_API_BASE_URL:"https://futurebook-mien-nam-admin-api-staging.example.workers.dev"},
-   {FBMN_CEO_DB_OPS_URL:"https://evil.example"},{FBMN_CEO_DB_OPS_TOKEN:"bad"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:"bad"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:token},{FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-http-rehearsal.other.workers.dev"},{FBMN_CEO_PUSH_DATABASE_URL:"fixture"},{CRON_SECRET:"fixture"},
+   {FBMN_CEO_DB_OPS_URL:"https://evil.example"},{FBMN_CEO_DB_OPS_TOKEN:"bad"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:"bad"},{FBMN_CEO_ADMIN_REHEARSAL_TOKEN:token},{FBMN_ADMIN_API_BASE_URL:"https://fbmn-admin-http-rehearsal.other.workers.dev"},{FBMN_CEO_PUSH_DATABASE_URL:"fixture"},{FBMN_NEON_API_KEY:"fixture"},{CRON_SECRET:"fixture"},
    {FBMN_CEO_ADS_MUTATIONS_ENABLED:"1"},{RESEND_API_KEY:"fixture"},{FBMN_CEO_DB_TRANSPORT:"bad"}])
   assert.equal(ceoDbMode({...env,...overrides}),null);
 });
