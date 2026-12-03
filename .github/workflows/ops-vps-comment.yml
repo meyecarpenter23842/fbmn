@@ -1,0 +1,71 @@
+name: FBMN OPS VPS fixed SSH by Issue comment
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  vps:
+    if: >-
+      github.run_attempt == '1' &&
+      github.repository == 'meyecarpenter23842/fbmn' &&
+      github.event.issue.number == 131 &&
+      github.event.issue.pull_request == null &&
+      (github.event.comment.body == '/vps ops preflight' ||
+       github.event.comment.body == '/vps ops provision')
+    concurrency:
+      group: fbmn-coordinated-db-production-release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: fbmn-vps-ops
+    steps:
+      - name: Checkout trusted default-branch event SHA, never PR source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact reviewed synchronized main and current write-level collaborator
+        id: authorize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+        run: node scripts/ops-vps-run.mjs authorize
+      - name: Reauthorize and execute fixed SSH operation on local PostgreSQL
+        id: execute
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          EXPECTED_SHA: ${{ steps.authorize.outputs.sha }}
+          EXPECTED_TARGET: ${{ steps.authorize.outputs.target }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: node scripts/ops-vps-run.mjs run
+      - name: Link sanitized result in control Issue
+        if: always() && steps.authorize.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.execute.outcome }}
+          TARGET: ${{ steps.authorize.outputs.target }}
+        run: |
+          node --input-type=module -e '
+            const e=process.env;
+            const result=e.RESULT==="success"?"PASS":"FAIL";
+            const run="https://github.com/"+e.GITHUB_REPOSITORY+"/actions/runs/"+e.GITHUB_RUN_ID;
+            const r=await fetch("https://api.github.com/repos/"+e.GITHUB_REPOSITORY+"/issues/131/comments",{
+              method:"POST",headers:{Authorization:"Bearer "+e.GH_TOKEN,Accept:"application/vnd.github+json","Content-Type":"application/json"},
+              redirect:"error",signal:AbortSignal.timeout(10000),
+              body:JSON.stringify({body:"VPS OPS "+e.TARGET+": "+result+". [Actions summary]("+run+")."})
+            });
+            if(!r.ok)throw Error("Unable to post report link");
+          '
