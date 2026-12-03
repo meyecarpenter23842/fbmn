@@ -4,6 +4,7 @@ import {existsSync,readFileSync,statSync} from "node:fs";
 import {dirname} from "node:path";
 import {parseVpsReport,runVpsOperation,withVpsSsh,safeVpsFailure} from "../scripts/ops-vps-run.mjs";
 import {OpsVerificationApiError} from "../scripts/authorize-ops-release.mjs";
+import {buildVpsDbRead} from "../scripts/ops-vps-db-read.mjs";
 const fields={
  server_version:180007,ops_role_exists:0,ops_role_login:0,ops_schema_exists:0,
  ops_other_connect:0,listen_nonloopback:0,hba_invalid:0,hba_nonloopback:0,
@@ -93,4 +94,17 @@ test("VPS logs fixed gate reasons and typed API stages, never arbitrary error te
  assert.equal(safeVpsFailure(new OpsVerificationApiError("private-token", "secret")),"GitHub API unknown unavailable");
  assert.equal(safeVpsFailure(Error("GitHub API upstream-ref HTTP 403 secret")),"authorization, configuration or verification failed");
  assert.equal(safeVpsFailure(Error("secret")),"authorization, configuration or verification failed");
+});
+
+test("read-only VPS command can send only its exact validated SQL",()=>{
+ const target="db-count:fbmn_catalog.skus";
+ const rows=[{schema:"fbmn_catalog",table:"skus",row_count:"14"}];
+ let calls=0;
+ const result=withVpsSsh(env,run=>runVpsOperation(target,run),(exe,args,opts)=>{
+   calls++;assert.equal(opts.input,buildVpsDbRead(target));assert.match(opts.input,/BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY/);
+   return {status:0,signal:null,stdout:JSON.stringify(rows)};
+ },target);
+ assert.equal(calls,1);assert.deepEqual(result,{rows});
+ assert.throws(()=>withVpsSsh(env,run=>run(buildVpsDbRead("db-health")),()=>assert.fail("No SSH"),target),/Unexpected SQL/);
+ assert.throws(()=>withVpsSsh(env,run=>run(buildVpsDbRead(target)),()=>assert.fail("No SSH")),/Unexpected SQL/);
 });

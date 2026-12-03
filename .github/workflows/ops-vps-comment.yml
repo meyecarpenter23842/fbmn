@@ -17,7 +17,15 @@ jobs:
       github.event.issue.number == 131 &&
       github.event.issue.pull_request == null &&
       (github.event.comment.body == '/vps ops preflight' ||
-       github.event.comment.body == '/vps ops provision')
+       github.event.comment.body == '/vps ops provision' ||
+       github.event.comment.body == '/vps db health' ||
+       github.event.comment.body == '/vps db schema' ||
+       github.event.comment.body == '/vps db counts' ||
+       github.event.comment.body == '/vps db activity' ||
+       github.event.comment.body == '/vps db session' ||
+       github.event.comment.body == '/vps db tables' ||
+       startsWith(github.event.comment.body, '/vps db describe ') ||
+       startsWith(github.event.comment.body, '/vps db count '))
     concurrency:
       group: fbmn-coordinated-db-production-release
       cancel-in-progress: false
