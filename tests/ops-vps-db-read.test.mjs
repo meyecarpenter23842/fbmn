@@ -84,7 +84,9 @@ test("CEO alerts verifies the actual snapshot under the dedicated live role and 
  assert.match(sql,/SET LOCAL ROLE fbmn_ceo_push_login/);
  assert.match(sql,/current_user<>'fbmn_ceo_push_login'/);
  assert.match(sql,/CROSS JOIN LATERAL/);
- assert.match(sql,/r.owner_subject=o.auth_subject/);
+ assert.match(sql,/FROM owners fbmn_checked_owner CROSS JOIN LATERAL/);
+ assert.equal((sql.match(/r\.owner_subject=fbmn_checked_owner\.auth_subject/g)||[]).length,4);
+ assert.doesNotMatch(sql,/r\.owner_subject=o\.auth_subject/);
  assert.match(sql,/SELECT json_build_array\(row_to_json\(checks\)\)/);
  assert.ok(!sql.includes("$1")&&!sql.includes(String.fromCharCode(92)));
  assert.deepEqual(parseVpsDbRead(target,JSON.stringify([row])),[row]);

@@ -482,6 +482,49 @@ jobs:
           fi
           echo 'Live OPS SQL runtime PASS: NOLOGIN, aggregate-only, negative ACL rollback (isolated fixture)'
 
+          # Run the exact CEO alerts diagnostic as the dedicated role against
+          # a real isolated PG18.7 fixture, including the nested outsourcing
+          # alias that shadowed the previous outer owner alias.
+          manifest_psql <<'SQL'
+          -- The earlier isolated ACL test drops this cluster role on cleanup.
+          CREATE ROLE fbmn_ceo_push_login LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
+          CREATE TABLE fbmn_admin.principals(auth_subject text,role text,enabled boolean);
+          CREATE TABLE fbmn_catalog_private.chat_conversations(session_id text,updated_at timestamptz);
+          CREATE TABLE fbmn_catalog_private.ceo_inbox_reads(owner_subject text,kind text,ref text,read_through timestamptz);
+          CREATE TABLE fbmn_catalog_private.ceo_push_events(kind text,ref text,occurred_at timestamptz,delivered_at timestamptz,attempts int);
+          CREATE TABLE fbmn_catalog_private.ceo_mail_catalog(ref text,occurred_at timestamptz,notice_eligible boolean);
+          CREATE TABLE fbmn_catalog_private.contact_requests(id bigint,status text);
+          CREATE TABLE fbmn_catalog_private.outsourcing_requests(id bigint,status text);
+          CREATE TABLE fbmn_catalog_private.ceo_request_reads(owner_subject text,kind text,request_id bigint);
+          GRANT USAGE ON SCHEMA fbmn_admin,fbmn_catalog_private TO fbmn_ceo_push_login;
+          GRANT SELECT (auth_subject,role,enabled) ON fbmn_admin.principals TO fbmn_ceo_push_login;
+          GRANT SELECT (session_id,updated_at) ON fbmn_catalog_private.chat_conversations TO fbmn_ceo_push_login;
+          GRANT SELECT (id,status) ON fbmn_catalog_private.contact_requests,fbmn_catalog_private.outsourcing_requests TO fbmn_ceo_push_login;
+          GRANT SELECT ON fbmn_catalog_private.ceo_inbox_reads,fbmn_catalog_private.ceo_push_events,fbmn_catalog_private.ceo_mail_catalog,fbmn_catalog_private.ceo_request_reads TO fbmn_ceo_push_login;
+          INSERT INTO fbmn_admin.principals VALUES ('owner-a','owner',true),('owner-b','owner',true),('disabled','owner',false),('staff','staff',true);
+          INSERT INTO fbmn_catalog_private.chat_conversations VALUES ('chat-fixture',now());
+          INSERT INTO fbmn_catalog_private.ceo_push_events VALUES ('mail','mail-fixture',now()-interval '20 minutes',NULL,0);
+          INSERT INTO fbmn_catalog_private.ceo_mail_catalog VALUES ('mail-fixture-2',now(),true);
+          INSERT INTO fbmn_catalog_private.contact_requests VALUES (1,'new');
+          INSERT INTO fbmn_catalog_private.outsourcing_requests VALUES (2,'new');
+          INSERT INTO fbmn_catalog_private.ceo_request_reads VALUES ('owner-a','contact',1),('owner-b','outsourcing',2);
+          INSERT INTO fbmn_catalog_private.ceo_inbox_reads VALUES ('owner-a','chat','chat-fixture',now()+interval '1 minute');
+          SQL
+          node scripts/ops-vps-db-read.mjs --sql db-ceo-alerts | manifest_psql > "$output"
+          test "$(node scripts/ops-vps-db-read.mjs --validate db-ceo-alerts < "$output")" = '[{"owners_checked":2,"snapshots_valid":2}]'
+          manifest_psql -c 'UPDATE fbmn_admin.principals SET enabled=false'
+          node scripts/ops-vps-db-read.mjs --sql db-ceo-alerts | manifest_psql > "$output"
+          if node scripts/ops-vps-db-read.mjs --validate db-ceo-alerts < "$output" >/dev/null 2>&1; then
+            echo 'Empty enabled Owner set incorrectly accepted'; exit 1
+          fi
+          manifest_psql -c "UPDATE fbmn_admin.principals SET enabled=true WHERE role='owner'"
+          manifest_psql -c 'REVOKE SELECT (id,status) ON fbmn_catalog_private.outsourcing_requests FROM fbmn_ceo_push_login'
+          if node scripts/ops-vps-db-read.mjs --sql db-ceo-alerts | manifest_psql > "$output" 2>&1; then
+            echo 'Missing CEO column grant incorrectly accepted'; exit 1
+          fi
+          grep -Fq 'permission denied' "$output"
+          echo 'Live CEO alerts exact SQL runtime PASS (two enabled owners, empty owner and missing grant rejected; isolated fixture)'
+
       - name: Build Next.js
         run: npm run build
         env:
