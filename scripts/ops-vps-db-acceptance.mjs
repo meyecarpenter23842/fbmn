@@ -31,7 +31,7 @@ export function buildLiveAcceptanceSql(target){
   sql=once(sql,"\\set ON_ERROR_STOP on\n\\if :{?ceo_acl_expect_login}\n\\else\n\\set ceo_acl_expect_login off\n\\endif\n","");
   sql=once(sql,"SET LOCAL fbmn.ceo_acl_expect_login TO :'ceo_acl_expect_login';","SET LOCAL fbmn.ceo_acl_expect_login TO 'on';");
  }
- if(/^\\\\/m.test(sql))throw Error("Unexpected acceptance SQL source");
+ if(/^\s*\\/m.test(sql))throw Error("Unexpected acceptance SQL source");
  return once(sql,"ROLLBACK;",(schema?"SELECT '[{\"schema_categories\":39}]';":"SELECT '[{\"ceo_acl\":true}]';")+"\nROLLBACK;");
 }
 export function parseLiveAcceptance(target,rows){
