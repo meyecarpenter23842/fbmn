@@ -449,7 +449,17 @@ jobs:
           grep -Fq 'Diagnostic role has direct non-system table access' "$output"
           test "$(manifest_psql -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_ops_live_readonly'")" = 0
           manifest_psql -c 'REVOKE SELECT ON fbmn_admin.audit_events FROM PUBLIC; REVOKE USAGE ON SCHEMA fbmn_admin FROM PUBLIC'
+          manifest_psql < backend/postgresql/vps-ops-preflight.sql > "$output"
+          grep -Fxq 'FBMN_VPS_PREFLIGHT_V1' "$output"
+          grep -Fxq 'ops_role_exists=0' "$output"
+          grep -Fxq 'ops_schema_exists=0' "$output"
           manifest_psql < backend/postgresql/live-ops-readonly.sql
+          manifest_psql < backend/postgresql/vps-ops-preflight.sql > "$output"
+          grep -Fxq 'ops_role_exists=1' "$output"
+          grep -Fxq 'ops_role_login=0' "$output"
+          grep -Fxq 'ops_schema_exists=1' "$output"
+          test "$(manifest_psql < backend/postgresql/vps-ops-verify.sql)" = "$(printf 'ops_aggregate_schemas=5\nops_aggregate_sessions=1')"
+          echo 'VPS fixed preflight and NOLOGIN aggregate verification SQL PASS (isolated fixture)'
           test "$(manifest_psql -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_ops_live_readonly' AND NOT rolcanlogin AND NOT rolinherit")" = 1
           test "$(manifest_psql -c "SET ROLE fbmn_ops_live_readonly; SELECT allowed,denied FROM fbmn_ops.session_summary()")" = '1|1'
           test "$(manifest_psql -c "SET ROLE fbmn_ops_live_readonly; SELECT count(*) FROM fbmn_ops.counts()")" = 5

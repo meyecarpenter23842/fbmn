@@ -14,13 +14,20 @@ const BASE_CHECKS=["quality","Build isolated public API Worker (dry run only)",
 const hash=value=>typeof value==="string"&&/^[a-f0-9]{40}$/.test(value);
 const need=(ok,message)=>{if(!ok)throw Error(message);};
 export async function authorizeOpsRelease(env,event,fetcher=fetch) {
+  return authorizeReviewedOps(env,event,fetcher,"deploy");
+}
+// Separate fixed intent; never set the application release enable flag for SSH.
+export async function authorizeOpsVps(env,event,fetcher=fetch) {
+  return authorizeReviewedOps(env,event,fetcher,"vps");
+}
+async function authorizeReviewedOps(env,event,fetcher,kind) {
   need(env.GITHUB_RUN_ATTEMPT==="1","Rerun denied; submit a fresh Issue comment");
   need(env.GITHUB_REPOSITORY===DEV && env.GITHUB_REF==="refs/heads/main" &&
     hash(env.GITHUB_SHA),"Unexpected release workflow context");
   const intent=await authorizeOpsComment(event,DEV,env.GH_TOKEN,fetcher);
-  need(intent.kind==="deploy","Not a release command");
+  need(intent.kind===kind,kind==="deploy"?"Not a release command":"Not a VPS command");
   if(env.EXPECTED_TARGET)need(intent.target===env.EXPECTED_TARGET,"Release target changed");
-  need(env.FBMN_OPS_RELEASE_ENABLED==="true","Issue releases not enabled after migration acceptance");
+  if(kind==="deploy")need(env.FBMN_OPS_RELEASE_ENABLED==="true","Issue releases not enabled after migration acceptance");
   async function get(path,token=env.GH_TOKEN) {
     need(typeof token==="string"&&token.length>0,"Missing GitHub read token");
     const response=await fetcher("https://api.github.com/"+path,{
@@ -59,6 +66,11 @@ export async function authorizeOpsRelease(env,event,fetcher=fetch) {
   need(pr.number===number&&pr.state==="closed"&&pr.merged===true&&pr.merge_commit_sha===sha&&
     pr.base?.ref==="main"&&pr.base?.repo?.full_name===DEV&&pr.head?.repo?.full_name===DEV&&hash(reviewed),
     "Reviewed PR identity mismatch");
+  // SSH receives a privileged OS credential; require the exact reviewed full tree.
+  if(kind==="vps"){
+    const reviewedCommit=await get("repos/"+DEV+"/git/commits/"+reviewed);
+    need(reviewedCommit.tree?.sha===tree,"Main tree differs from exact reviewed PR");
+  }
   const checks=await get("repos/"+DEV+"/commits/"+reviewed+"/check-runs?per_page=100");
   need(Array.isArray(checks.check_runs)&&checks.total_count===checks.check_runs.length,
     "Incomplete PR check results");
@@ -66,6 +78,13 @@ export async function authorizeOpsRelease(env,event,fetcher=fetch) {
   const extra=checks.check_runs.filter(x=>x.name==="flutter"||x.name==="gateway").map(x=>x.name);
   const required=[...new Set([...BASE_CHECKS,...(needsCeoBuildChecks(files.map(x=>x.filename))?["flutter","gateway"]:extra)])];
   need(checksGreen(checks.check_runs,required),"Required PR CI not green");
+  if(kind==="vps"){
+    const latestByName=new Map();
+    for(const check of checks.check_runs){
+      if(!latestByName.has(check.name)||latestByName.get(check.name).id<check.id)latestByName.set(check.name,check);
+    }
+    need([...latestByName.values()].every(check=>check.status==="completed"&&check.conclusion==="success"),"VPS requires all exact-head checks green");
+  }
   const runs=await get("repos/"+DEV+"/actions/workflows/ci.yml/runs?head_sha="+sha+"&event=push&per_page=100");
   const latest=(runs.workflow_runs||[]).filter(x=>x.head_sha===sha&&x.event==="push")
     .sort((a,b)=>b.id-a.id)[0];

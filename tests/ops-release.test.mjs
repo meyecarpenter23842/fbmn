@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {authorizeOpsRelease} from "../scripts/authorize-ops-release.mjs";
+import {authorizeOpsRelease,authorizeOpsVps} from "../scripts/authorize-ops-release.mjs";
 const dev="meyecarpenter23842/fbmn",up="alibaba240185/fbmn";
 const sha="a".repeat(40),reviewed="b".repeat(40),tree="c".repeat(40),upsha="d".repeat(40);
 const env={GITHUB_REPOSITORY:dev,GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,GITHUB_RUN_ATTEMPT:"1",GH_TOKEN:"fixture",
@@ -24,7 +24,7 @@ function mock(patch={}){
   issue:{number:131,state:"open"},
   comment:{...event.comment,issue_url:"https://api.github.com/repos/"+dev+"/issues/131",
    created_at:"2026-12-01",updated_at:"2026-12-01"},
-  main:{object:{sha}},devTree:{tree:{sha:tree}},prs:[pr],pr,
+  main:{object:{sha}},devTree:{tree:{sha:tree}},reviewedTree:{tree:{sha:tree}},prs:[pr],pr,
   checks:{total_count:checks.length,check_runs:checks},files:[{filename:"docs/roadmap.md"}],
   ci:{workflow_runs:[{id:1,head_sha:sha,event:"push",status:"completed",conclusion:"success"}]},
   comments:[review],upMain:{object:{sha:upsha}},upTree:{tree:{sha:tree}},
@@ -39,6 +39,7 @@ function mock(patch={}){
     [devPath+"/issues/131"]:"issue",[devPath+"/issues/comments/123"]:"comment",
     [devPath+"/git/ref/heads/main"]:"main",[devPath+"/git/commits/"+sha]:"devTree",
     [devPath+"/commits/"+sha+"/pulls"]:"prs",[devPath+"/pulls/132"]:"pr",
+    [devPath+"/git/commits/"+reviewed]:"reviewedTree",
     [devPath+"/commits/"+reviewed+"/check-runs"]:"checks",
     [devPath+"/pulls/132/files"]:"files",[devPath+"/actions/workflows/ci.yml/runs"]:"ci",
     [devPath+"/issues/132/comments"]:"comments",
@@ -98,4 +99,18 @@ test("release rechecks the live comment after the slower review and upstream che
  };
  await assert.rejects(()=>authorizeOpsRelease(env,event,edited),/edited/);
  assert.equal(commentReads,2);
+});
+
+test("VPS uses a separate exact reviewed main gate, never enables application releases",async()=>{
+ const ev={...event,comment:{...event.comment,body:"/vps ops preflight"}};
+ const live={...ev.comment,issue_url:"https://api.github.com/repos/"+dev+"/issues/131"};
+ const e={...env,FBMN_OPS_RELEASE_ENABLED:"false"};
+ assert.deepEqual(await authorizeOpsVps(e,ev,mock({comment:live})),{sha,target:"preflight",pr_number:"132",upstream_sha:upsha});
+ await assert.rejects(()=>authorizeOpsRelease(env,ev,mock({comment:live})),/Not a release command/);
+ await assert.rejects(()=>authorizeOpsVps(env,event,mock()),/Not a VPS command/);
+ await assert.rejects(()=>authorizeOpsVps(e,ev,mock({comment:live,reviewedTree:{tree:{sha:upsha}}})),/exact reviewed PR/);
+ const more=[...checks,{id:101,name:"Additional exact-head smoke",status:"completed",conclusion:"failure"}];
+ await assert.rejects(()=>authorizeOpsVps(e,ev,mock({comment:live,checks:{total_count:more.length,check_runs:more}})),/all exact-head checks green/);
+ await assert.rejects(()=>authorizeOpsVps(e,ev,mock({comment:live,upMain:null})),/HTTP 403/);
+ await assert.rejects(()=>authorizeOpsVps({...e,GITHUB_RUN_ATTEMPT:"2"},ev,()=>assert.fail("Rerun must be rejected before API")),/Rerun denied/);
 });

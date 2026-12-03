@@ -5,6 +5,10 @@
 const REPOSITORY = "meyecarpenter23842/fbmn";
 const ISSUE = 131;
 const checks = ["health", "schema", "counts", "activity", "session"];
+const vps = new Map([
+  ["/vps ops preflight", "preflight"],
+  ["/vps ops provision", "provision"],
+]);
 const releases = new Map([
   ["/deploy website production", "website-stage"],
   ["/deploy admin production", "admin-production"],
@@ -30,6 +34,7 @@ function parseOpsComment(event, repository) {
     if (command === "/db rehearsal " + check)
       return {kind: "db-read", target: "rehearsal", check};
   }
+  if (vps.has(command)) return {kind:"vps",target:vps.get(command)};
   if (releases.has(command)) {
     return {kind: "deploy", target: releases.get(command)};
   }
