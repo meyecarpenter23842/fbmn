@@ -51,6 +51,8 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      actions: read
+      deployments: write
     env:
       CLOUDFLARE_ACCOUNT_ID: b6ea0f0aebc80950df1b4768c430c8df
       NEXT_TELEMETRY_DISABLED: '1'
@@ -84,6 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: node scripts/assert-db-release-alignment.mjs worker
@@ -93,7 +96,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Missing CLOUDFLARE_API_TOKEN'; exit 1; }
-          npx --no-install wrangler deploy --config wrangler.jsonc
+          set -euo pipefail
+          umask 077
+          FORCE_COLOR=0 npx --no-install wrangler deploy --config wrangler.jsonc | tee "$RUNNER_TEMP/fbmn-release-worker.log"
+      - name: Record reviewed DB release evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node scripts/assert-db-release-alignment.mjs --record public-worker
       - name: Release evidence
         env:
           SHA: ${{ needs.authorize.outputs.sha }}
