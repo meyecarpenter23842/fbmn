@@ -486,6 +486,8 @@ jobs:
           # a real isolated PG18.7 fixture, including the nested outsourcing
           # alias that shadowed the previous outer owner alias.
           manifest_psql <<'SQL'
+          -- The earlier isolated ACL test drops this cluster role on cleanup.
+          CREATE ROLE fbmn_ceo_push_login LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
           CREATE TABLE fbmn_admin.principals(auth_subject text,role text,enabled boolean);
           CREATE TABLE fbmn_catalog_private.chat_conversations(session_id text,updated_at timestamptz);
           CREATE TABLE fbmn_catalog_private.ceo_inbox_reads(owner_subject text,kind text,ref text,read_through timestamptz);
