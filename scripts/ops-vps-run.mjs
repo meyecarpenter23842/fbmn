@@ -29,7 +29,7 @@ export function parseVpsReport(raw){
     if(!m||m[1]!==field||!Number.isSafeInteger(Number(m[2])))throw Error("Unexpected VPS report field");
     report[field]=Number(m[2]);
   });
-  if(report.server_version<180000||report.server_version>=190000||
+  if(report.server_version!==180007||
      ["ops_role_exists","ops_role_login","ops_schema_exists"].some(k=>report[k]>1)||
      report.ops_role_login>report.ops_role_exists)throw Error("Unexpected VPS version or role state");
   return report;

@@ -5,7 +5,8 @@ BEGIN;
 DO $guard$
 BEGIN
   IF current_database() <> 'fbmn_live' OR current_user <> 'postgres'
-    OR session_user <> 'postgres' OR inet_client_addr() IS NOT NULL THEN
+    OR session_user <> 'postgres' OR inet_client_addr() IS NOT NULL
+    OR current_setting('server_version_num') <> '180007' THEN
     RAISE EXCEPTION 'Wrong database or execution identity: local live VPS postgres only';
   END IF;
 END

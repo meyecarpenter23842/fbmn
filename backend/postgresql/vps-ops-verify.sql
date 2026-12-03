@@ -6,6 +6,7 @@ DO $guard$
 BEGIN
  IF current_database()<>'fbmn_live' OR current_user<>'postgres'
     OR session_user<>'postgres' OR inet_client_addr() IS NOT NULL
+    OR current_setting('server_version_num')<>'180007'
     OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fbmn_ops_live_readonly'
       AND NOT rolcanlogin AND NOT rolsuper AND NOT rolinherit) THEN
    RAISE EXCEPTION 'Wrong local OPS verification identity';

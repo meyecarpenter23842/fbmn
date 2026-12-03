@@ -13,7 +13,7 @@ const report=(changes={})=>"FBMN_VPS_PREFLIGHT_V1\n"+Object.entries({...fields,.
 const env={VPS_HOST:"140.238.155.28",VPS_KNOWN_HOSTS:"140.238.155.28 ssh-ed25519 AAAATEST=",VPS_SSH_KEY:"-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-not-a-real-key\n-----END OPENSSH PRIVATE KEY-----"};
 test("VPS report only accepts fixed numeric aggregate fields",()=>{
  assert.equal(parseVpsReport(report()).server_version,180007);
- for(const bad of [report({server_version:170000}),report({ops_role_login:1}),
+ for(const bad of [report({server_version:170000}),report({server_version:180006}),report({server_version:180008}),report({ops_role_login:1}),
   report()+"raw secret\n",report({admin_allowed_24h:"credential"}),report().replace("hba_invalid=0","ops_role_login=0")])
    assert.throws(()=>parseVpsReport(bad));
 });
@@ -24,7 +24,7 @@ test("VPS allows only preflight or NOLOGIN provisioning, refuses drift before mu
  assert.equal(calls.length,1);
  assert.match(calls[0],/BEGIN READ ONLY/);
  assert.throws(()=>runVpsOperation("anything",()=>assert.fail("No SQL")));
- for(const change of [{ops_role_exists:1},{ops_schema_exists:1},{hba_invalid:1},{hba_nonloopback:1},{listen_nonloopback:1}]){
+ for(const change of [{server_version:180006},{server_version:180008},{ops_role_exists:1},{ops_schema_exists:1},{hba_invalid:1},{hba_nonloopback:1},{listen_nonloopback:1}]){
    let n=0;assert.throws(()=>runVpsOperation("provision",()=>{n++;return report(change);}));
    assert.equal(n,1);
  }

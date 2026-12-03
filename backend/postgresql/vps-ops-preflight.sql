@@ -6,6 +6,7 @@ DO $guard$
 BEGIN
  IF current_database()<>'fbmn_live' OR current_user<>'postgres'
     OR session_user<>'postgres' OR inet_client_addr() IS NOT NULL
+    OR current_setting('server_version_num')<>'180007'
     OR current_setting('transaction_read_only')<>'on' THEN
    RAISE EXCEPTION 'Wrong VPS identity';
  END IF;
