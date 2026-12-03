@@ -1,3 +1,13 @@
 {
-  "phase": "pending"
+  "phase": "verified",
+  "database": "fbmn_live",
+  "ceoTransport": "hyperdrive-vps",
+  "sourceBusinessWritersFenced": true,
+  "finalParity": true,
+  "runtimeIdentityAccepted": true,
+  "releaseSha": "7c9f994f2806e3b5141390de5fa99b0181d2d5f4",
+  "adminVersion": "05e9a459-2e1b-4cf0-9a49-474dab6f7cad",
+  "publicVersion": "0bd5308d-de0c-4afa-8af7-c97d979bdc94",
+  "ceoDeployment": "dpl_9LXhXPy3FxhndRKqucooJrhf9eBH",
+  "evidenceUrl": "https://github.com/meyecarpenter23842/fbmn/pull/136#issuecomment-7383530224"
 }

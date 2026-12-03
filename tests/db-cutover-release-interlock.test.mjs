@@ -43,9 +43,10 @@ function fake(opts={}){
    caching:{disabled:true},origin_connection_limit:limit});
  };
 }
-test("checked-in cutover state fails closed before any network or secret use",async()=>{
- const pending=JSON.parse(read("backend/postgresql/db-cutover-release.json"));
- assert.equal(pending.phase,"pending");
+test("checked-in historical cutover receipt is complete; pending still fails closed before network or secret use",async()=>{
+ const checkedIn=JSON.parse(read("backend/postgresql/db-cutover-release.json"));
+ assert.equal(assertReviewedReceipt(checkedIn),checkedIn);
+ const pending={phase:"pending"};
  await assert.rejects(()=>assertReleaseAligned(pending,{},null,()=>assert.fail("network")),/pending/);
  assert.throws(()=>assertReviewedReceipt({...receipt,runtimeIdentityAccepted:false}),/incomplete/);
  assert.throws(()=>assertReviewedReceipt({...receipt,ceoDeployment:""}),/evidence/);
