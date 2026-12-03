@@ -32,7 +32,9 @@ export function assertNoPsqlMetaCommands(sql){
 export function buildLiveAcceptanceSql(target){
  if(!isLiveAcceptance(target))throw Error("Unsupported VPS DB read");
  if(target==="db-ceo-alerts"){
-  const query=CEO_ALERTS_SNAPSHOT_SQL.replaceAll("$1","o.auth_subject");
+  // The snapshot itself aliases outsourcing_requests as o. Use a distinct
+  // outer alias so its nested predicate cannot capture the owner parameter.
+  const query=CEO_ALERTS_SNAPSHOT_SQL.replaceAll("$1","fbmn_checked_owner.auth_subject");
   return assertNoPsqlMetaCommands(guard+`SET LOCAL statement_timeout='15s';
 SET LOCAL search_path=pg_catalog,pg_temp;
 SET LOCAL ROLE fbmn_ceo_push_login;
@@ -44,7 +46,7 @@ END $role$;
 WITH owners AS MATERIALIZED (
  SELECT auth_subject FROM fbmn_admin.principals WHERE enabled AND role::text='owner'
 ), snapshots AS MATERIALIZED (
- SELECT s.* FROM owners o CROSS JOIN LATERAL (${query}) s
+ SELECT s.* FROM owners fbmn_checked_owner CROSS JOIN LATERAL (${query}) s
 ), checks AS (
  SELECT (SELECT count(*) FROM owners)::int AS owners_checked,
   count(*) FILTER (WHERE chat_count::numeric BETWEEN 0 AND 9007199254740991
