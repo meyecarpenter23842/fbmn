@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {authorizeOpsRelease,authorizeOpsVps} from "../scripts/authorize-ops-release.mjs";
+import {authorizeOpsRelease,authorizeOpsVps,safeOpsVerificationApiFailure} from "../scripts/authorize-ops-release.mjs";
 const dev="meyecarpenter23842/fbmn",up="alibaba240185/fbmn";
 const sha="a".repeat(40),reviewed="b".repeat(40),tree="c".repeat(40),upsha="d".repeat(40);
 const env={GITHUB_REPOSITORY:dev,GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,GITHUB_RUN_ATTEMPT:"1",GH_TOKEN:"fixture",
@@ -113,4 +113,17 @@ test("VPS uses a separate exact reviewed main gate, never enables application re
  await assert.rejects(()=>authorizeOpsVps(e,ev,mock({comment:live,checks:{total_count:more.length,check_runs:more}})),/all exact-head checks green/);
  await assert.rejects(()=>authorizeOpsVps(e,ev,mock({comment:live,upMain:null})),/HTTP 403/);
  await assert.rejects(()=>authorizeOpsVps({...e,GITHUB_RUN_ATTEMPT:"2"},ev,()=>assert.fail("Rerun must be rejected before API")),/Rerun denied/);
+});
+
+test("VPS gate reports only fixed API stage and HTTP status, not response bodies or raw network errors",async()=>{
+ const ev={...event,comment:{...event.comment,body:"/vps ops preflight"}};
+ const live={...ev.comment,issue_url:"https://api.github.com/repos/"+dev+"/issues/131"};
+ const e={...env,FBMN_OPS_RELEASE_ENABLED:"false"};
+ await assert.rejects(()=>authorizeOpsVps(e,ev,mock({comment:live,upMain:null})),
+   error=>safeOpsVerificationApiFailure(error)==="GitHub API upstream-ref HTTP 403");
+ const base=mock({comment:live});
+ await assert.rejects(()=>authorizeOpsVps(e,ev,async(url,opts)=>{
+   if(url.includes("/check-runs"))throw Error("secret URL or credential");
+   return base(url,opts);
+ }),error=>safeOpsVerificationApiFailure(error)==="GitHub API pr-checks unavailable"&&!error.message.includes("secret"));
 });
