@@ -6,6 +6,7 @@ import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {BUSINESS_SCHEMAS,isCatalogIdentifier,parseVpsDbTarget} from "./ops-vps-db-command.mjs";
+import {buildLiveAcceptanceSql,parseLiveAcceptance,isLiveAcceptance} from "./ops-vps-db-acceptance.mjs";
 import {sanitizeOpsReport} from "../backend/admin-api/ops-report.mjs";
 
 const schemas="("+BUSINESS_SCHEMAS.map(x=>"'"+x+"'").join(",")+")";
@@ -24,6 +25,7 @@ const roleGuard="DO $ops$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles 
 export function buildVpsDbRead(target){
   const spec=parseVpsDbTarget(target);
   if(!spec)throw Error("Unsupported VPS DB read");
+  if(isLiveAcceptance(target))return buildLiveAcceptanceSql(target);
   let query,guard="";
   if(Object.hasOwn(fixed,spec.check)){
     query=fixed[spec.check];
@@ -57,6 +59,7 @@ export function parseVpsDbRead(target,raw){
  let rows;
  try{rows=JSON.parse(raw);}catch{throw Error("Invalid VPS DB report");}
  if(!Array.isArray(rows)||rows.length>500)throw Error("Invalid VPS DB report");
+ if(isLiveAcceptance(target))return parseLiveAcceptance(target,rows);
  if(["health","schema","counts","activity","session"].includes(spec.check)){
    // Existing five-check report contract, with exact version gate and exact fields.
    const expected={health:["server_version_num"],schema:["schema","tables","views","sequences"],counts:["schema_name","row_count"],activity:["connections","xact_commit","xact_rollback","deadlocks","waiting_locks"],session:["allowed","denied","last_allowed_epoch"]}[spec.check];

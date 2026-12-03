@@ -38,3 +38,26 @@ test("reports allow numeric counts and validated catalog fields only",()=>{
  assert.throws(()=>parseVpsDbRead("db-tables",JSON.stringify(Array(501).fill({}))));
  assert.deepEqual(parseVpsDbRead("db-health",'[{"server_version_num":180007}]'),[{server_version_num:180007}]);
 });
+
+
+test("live acceptance commands reuse reviewed schema/CEO ACL guards, never repair or expose data",()=>{
+ for(const [check,expected] of [["fingerprint",{schema_categories:39}],["ceo-acl",{ceo_acl:true}]]){
+   const target="db-"+check;
+   assert.equal(parseVpsDbCommand("/vps db "+check),target);
+   assert.equal(parseVpsDbCommand("/vps db "+check+" extra"),null);
+   const sql=buildVpsDbRead(target);
+   assert.match(sql,/BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY/);
+   assert.match(sql,/current_database\(\)<>'fbmn_live'/);
+   assert.match(sql,/session_user<>'postgres'/);
+   assert.match(sql,/inet_client_addr\(\) IS NOT NULL/);
+   assert.match(sql,/ROLLBACK;\n$/);
+   assert.doesNotMatch(sql,/current_database\(\)<>'fbmn_rehearsal'|^\\(?:if|set|endif|else|!)/m);
+   assert.deepEqual(parseVpsDbRead(target,JSON.stringify([expected])),[expected]);
+   for(const bad of [[],[expected,expected],[{...expected,extra:"secret"}],[{}]])assert.throws(()=>parseVpsDbRead(target,JSON.stringify(bad)));
+ }
+ assert.match(buildVpsDbRead("db-fingerprint"),/v_mismatch_count>0/);
+ assert.match(buildVpsDbRead("db-ceo-acl"),/fbmn.ceo_acl_expect_login TO 'on'/);
+ assert.match(buildVpsDbRead("db-ceo-acl"),/CEO table-level privileges differ from source/);
+ assert.throws(()=>parseVpsDbRead("db-fingerprint",'[{"schema_categories":38}]'));
+ assert.throws(()=>parseVpsDbRead("db-ceo-acl",'[{"ceo_acl":false}]'));
+});

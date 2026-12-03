@@ -24,6 +24,8 @@ jobs:
        github.event.comment.body == '/vps db activity' ||
        github.event.comment.body == '/vps db session' ||
        github.event.comment.body == '/vps db tables' ||
+       github.event.comment.body == '/vps db fingerprint' ||
+       github.event.comment.body == '/vps db ceo-acl' ||
        startsWith(github.event.comment.body, '/vps db describe ') ||
        startsWith(github.event.comment.body, '/vps db count '))
     concurrency:
