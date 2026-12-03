@@ -71,7 +71,7 @@ test("all anchored publishers record evidence immediately after successful publi
   const y=readFileSync(new URL("../.github/workflows/"+name+".yml",import.meta.url),"utf8");
   const steps=y.split(/^      - name: /m);
   const publishing=steps.map((s,i)=>({s,i})).filter(x=>/wrangler deploy --config wrangler\.jsonc|vercel deploy --prebuilt --prod/.test(x.s));
-  assert.equal(publishing.length,name==="ops-deploy-comment"?3:1);
+  assert.equal(publishing.length,name==="ops-deploy-comment"?4:1);
   for(const {s,i} of publishing){
    if(!/wrangler deploy|Deploy only CEO project/.test(s))continue; // Website/Admin do not change the anchored IDs.
    assert.match(steps[i+1],/^Record reviewed DB release evidence\n/);
