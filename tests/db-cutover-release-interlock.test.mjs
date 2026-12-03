@@ -1,13 +1,13 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {assertReviewedReceipt,assertReleaseAligned,assertCandidateConfigs,assertCeoBuildEnv} from "../scripts/assert-db-release-alignment.mjs";
+import {assertReviewedReceipt,assertReleaseAligned,assertCandidateConfigs,assertCeoBuildEnv,recordPublishedRelease} from "../scripts/assert-db-release-alignment.mjs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const sha="a".repeat(40),admin="12345678-1234-1234-1234-123456789abc",pub="22345678-1234-1234-1234-123456789abc";
 const receipt={phase:"verified",database:"fbmn_live",ceoTransport:"hyperdrive-vps",sourceBusinessWritersFenced:true,
  finalParity:true,runtimeIdentityAccepted:true,releaseSha:sha,adminVersion:admin,publicVersion:pub,ceoDeployment:"dpl_test",
  evidenceUrl:"https://github.com/meyecarpenter23842/fbmn/pull/132#issuecomment-123"};
-const env={GITHUB_REPOSITORY:"meyecarpenter23842/fbmn",GITHUB_RUN_ATTEMPT:"1",FBMN_RELEASE_SHA:sha,
+const env={GITHUB_REPOSITORY:"meyecarpenter23842/fbmn",GITHUB_RUN_ATTEMPT:"1",FBMN_RELEASE_SHA:sha,GITHUB_SHA:sha,GITHUB_REF:"refs/heads/main",GITHUB_EVENT_NAME:"issue_comment",
  GH_TOKEN:"fixture",CLOUDFLARE_API_TOKEN:"fixture",VERCEL_TOKEN:"fixture"};
 const hd=[
  ["424c1a1470184416821817fc74d742f7","fbmn_admin_http_staging",5],
@@ -23,7 +23,11 @@ function fake(opts={}){
  return async(url,request)=>{
   assert.equal(request.method,"GET");assert.equal(request.redirect,"error");
   if(opts.unavailable)return {ok:false};
-  if(url.includes("api.github.com"))return Response.json({object:{sha:opts.main||sha}});
+  if(url.includes("api.github.com")){
+   if(url.includes("/deployments?"))return Response.json([]);
+   if(url.includes("/git/commits/"))return Response.json({tree:{sha:url.includes("alibaba240185")&&opts.upstreamDrift?"c".repeat(40):"d".repeat(40)}});
+   return Response.json({object:{sha:opts.main||sha}});
+  }
   if(url.includes("api.vercel.com"))return Response.json({id:opts.ceo||receipt.ceoDeployment,projectId:"prj_aR7k1l9K9CRhIE7Ao1yAaIKnL26B",
    readyState:"READY",target:"production"});
   const cf=result=>Response.json({success:true,result});
@@ -31,7 +35,7 @@ function fake(opts={}){
    percentage:opts.percentage??100}]}]});
   if(url.includes("/versions/")){
    const isAdmin=url.includes(name);
-   return cf({id:isAdmin?admin:pub,resources:{bindings:isAdmin?opts.adminBindings||a:opts.publicBindings||p}});
+   return cf({id:isAdmin?admin:(opts.publicVersion||pub),resources:{bindings:isAdmin?opts.adminBindings||a:opts.publicBindings||p}});
   }
   const [id,user,limit]=hd.find(([id])=>url.endsWith(id))||[];
   assert.ok(id,"unexpected verification URL");
@@ -49,7 +53,7 @@ test("checked-in cutover state fails closed before any network or secret use",as
 test("only exact, single-version active Admin/Public/CEO live alignment can reopen ordinary release",async()=>{
  await assertReleaseAligned(receipt,env,sha,fake());
  for(const opts of [{publicVersion:"stale"},{percentage:50},{database:"neondb"},{user:"postgres"},{ceo:"dpl_stale"},
-  {publicBindings:[...p.slice(1),plain("EXPECTED_DB_NAME","neondb")]},{adminBindings:a.slice(0,-1)},{unavailable:true}]){
+  {publicBindings:[...p.slice(1),plain("EXPECTED_DB_NAME","neondb")]},{adminBindings:a.slice(0,-1)},{unavailable:true},{upstreamDrift:true}]){
   await assert.rejects(()=>assertReleaseAligned(receipt,env,sha,fake(opts)),/BLOCKED/);
  }
  await assert.rejects(()=>assertReleaseAligned(receipt,env,sha,fake({main:"b".repeat(40)})),/stale/);
@@ -107,4 +111,33 @@ test("every publishing job shares the same repository-wide lock until the last m
 });
 test("a release cannot use a separate concurrency namespace in the primary repo",async()=>{
  await assert.rejects(()=>assertReleaseAligned(receipt,{...env,GITHUB_REPOSITORY:"alibaba240185/fbmn"},sha,fake()),/fresh/);
+});
+
+
+test("a stale Issue event cannot release a newer checkout",async()=>{
+ await assert.rejects(()=>assertReleaseAligned(receipt,{...env,GITHUB_SHA:"b".repeat(40)},sha,fake()),/fresh/);
+});
+
+
+test("post-publish readback records only the exact new version, never an unrelated drift",async()=>{
+ const published="32345678-1234-1234-1234-123456789abc";
+ const job={...env,GITHUB_RUN_ID:"123",GITHUB_JOB:"public-worker",GITHUB_WORKFLOW_REF:"meyecarpenter23842/fbmn/.github/workflows/ops-deploy-comment.yml@refs/heads/main"};
+ const bot={login:"github-actions[bot]",id:41898282,type:"Bot"},posts=[];
+ const api=async(url,request)=>{
+  if(request.method==="GET")return fake({publicVersion:published})(url,request);
+  posts.push({url,body:JSON.parse(request.body)});
+  const body=posts.at(-1).body;
+  if(url.endsWith("/deployments"))return Response.json({id:1,sha,creator:bot,...body});
+  return Response.json({...body,creator:bot});
+ };
+ await recordPublishedRelease(receipt,job,sha,"public-worker",published,api);
+ assert.equal(posts.length,2);
+ assert.equal(posts[0].body.payload.providerId,published);
+ assert.equal(posts[0].body.payload.component,"public-worker");
+ // No record when actual traffic does not match the CLI version or when a
+ // different provider's live state drifts; do not silently adopt it.
+ posts.length=0;
+ await assert.rejects(()=>recordPublishedRelease(receipt,job,sha,"public-worker",pub,api),/BLOCKED/);
+ assert.equal(posts.length,0);
+ await assert.rejects(()=>recordPublishedRelease(receipt,job,sha,"public-worker",published,fake({publicVersion:published,ceo:"dpl_drift"})),/BLOCKED/);
 });

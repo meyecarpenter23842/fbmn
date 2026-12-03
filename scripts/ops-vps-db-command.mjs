@@ -1,6 +1,6 @@
 /** Pure fixed diagnostic command grammar. Never accepts SQL or shell text. */
 export const BUSINESS_SCHEMAS=Object.freeze(["fbmn_admin","fbmn_catalog","fbmn_catalog_private","fbmn_public","futurebook"]);
-const fixed=new Set(["health","schema","counts","activity","session","tables","fingerprint","ceo-acl"]);
+const fixed=new Set(["health","schema","counts","activity","session","tables","fingerprint","ceo-acl","ceo-alerts"]);
 const identifier=/^[a-z_][a-z0-9_]{0,62}$/;
 export function isCatalogIdentifier(value){
   return typeof value==="string"&&identifier.test(value)&&!value.includes("\n")&&!value.includes("\r");

@@ -74,3 +74,20 @@ test("acceptance payload rejects every psql backslash, including inline pipe com
  assert.ok(!fingerprint.includes(bs));
  assert.ok(!buildVpsDbRead("db-ceo-acl").includes(bs));
 });
+
+
+test("CEO alerts verifies the actual snapshot under the dedicated live role and returns aggregate evidence only",()=>{
+ const target="db-ceo-alerts",row={owners_checked:1,snapshots_valid:1};
+ assert.equal(parseVpsDbCommand("/vps db ceo-alerts"),target);
+ assert.equal(parseVpsDbCommand("/vps db ceo-alerts owner"),null);
+ const sql=buildVpsDbRead(target);
+ assert.match(sql,/SET LOCAL ROLE fbmn_ceo_push_login/);
+ assert.match(sql,/current_user<>'fbmn_ceo_push_login'/);
+ assert.match(sql,/CROSS JOIN LATERAL/);
+ assert.match(sql,/r.owner_subject=o.auth_subject/);
+ assert.match(sql,/SELECT json_build_array\(row_to_json\(checks\)\)/);
+ assert.ok(!sql.includes("$1")&&!sql.includes(String.fromCharCode(92)));
+ assert.deepEqual(parseVpsDbRead(target,JSON.stringify([row])),[row]);
+ for(const bad of [{...row,owner:"secret"},{owners_checked:0,snapshots_valid:0},{owners_checked:2,snapshots_valid:1}])
+  assert.throws(()=>parseVpsDbRead(target,JSON.stringify([bad])));
+});

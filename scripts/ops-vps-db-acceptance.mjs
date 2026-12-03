@@ -3,8 +3,9 @@
  * a reviewed source anchor changes; a new verifier needs a new review.
  */
 import {readFileSync} from "node:fs";
+import {CEO_ALERTS_SNAPSHOT_SQL} from "../apps/ceo/gateway/lib/ceo-alerts-snapshot.mjs";
 const source=name=>readFileSync(new URL("../backend/postgresql/"+name,import.meta.url),"utf8");
-const targets=new Set(["db-fingerprint","db-ceo-acl"]);
+const targets=new Set(["db-fingerprint","db-ceo-acl","db-ceo-alerts"]);
 export const isLiveAcceptance=target=>targets.has(target);
 function once(text,from,to){
  if(text.split(from).length!==2)throw Error("Unexpected acceptance SQL source");
@@ -30,6 +31,38 @@ export function assertNoPsqlMetaCommands(sql){
 }
 export function buildLiveAcceptanceSql(target){
  if(!isLiveAcceptance(target))throw Error("Unsupported VPS DB read");
+ if(target==="db-ceo-alerts"){
+  const query=CEO_ALERTS_SNAPSHOT_SQL.replaceAll("$1","o.auth_subject");
+  return assertNoPsqlMetaCommands(guard+`SET LOCAL statement_timeout='15s';
+SET LOCAL search_path=pg_catalog,pg_temp;
+SET LOCAL ROLE fbmn_ceo_push_login;
+DO $role$ BEGIN
+ IF current_user<>'fbmn_ceo_push_login' OR session_user<>'postgres' OR current_setting('transaction_read_only')<>'on' THEN
+  RAISE EXCEPTION 'Wrong CEO read-only identity';
+ END IF;
+END $role$;
+WITH owners AS MATERIALIZED (
+ SELECT auth_subject FROM fbmn_admin.principals WHERE enabled AND role::text='owner'
+), snapshots AS MATERIALIZED (
+ SELECT s.* FROM owners o CROSS JOIN LATERAL (${query}) s
+), checks AS (
+ SELECT (SELECT count(*) FROM owners)::int AS owners_checked,
+  count(*) FILTER (WHERE chat_count::numeric BETWEEN 0 AND 9007199254740991
+    AND mail_count::numeric BETWEEN 0 AND 9007199254740991
+    AND contact::numeric BETWEEN 0 AND 9007199254740991
+    AND outsourcing::numeric BETWEEN 0 AND 9007199254740991
+    AND delayed_push::numeric BETWEEN 0 AND 9007199254740991
+    AND chat_count::numeric+mail_count::numeric+contact::numeric+outsourcing::numeric<=9007199254740991
+    AND cardinality(chat_ids)=least(chat_count::numeric,200)
+    AND cardinality(mail_ids)=least(mail_count::numeric,200)
+    AND array_position(chat_ids,NULL) IS NULL AND array_position(mail_ids,NULL) IS NULL
+    AND array_position(chat_ids,'') IS NULL AND array_position(mail_ids,'') IS NULL)::int AS snapshots_valid
+ FROM snapshots
+)
+SELECT json_build_array(row_to_json(checks))::text FROM checks;
+ROLLBACK;
+`);
+ }
  const schema=target==="db-fingerprint";
  let sql=source(schema?"verify-rehearsal-schema-fingerprint.sql":"verify-rehearsal-ceo-acl.sql");
  sql=once(sql,"current_database()<>'fbmn_rehearsal'","current_database()<>'fbmn_live'");
@@ -45,7 +78,14 @@ export function buildLiveAcceptanceSql(target){
 }
 export function parseLiveAcceptance(target,rows){
  if(!isLiveAcceptance(target)||!Array.isArray(rows)||rows.length!==1)throw Error("Invalid VPS DB report");
- const row=rows[0], key=target==="db-fingerprint"?"schema_categories":"ceo_acl";
+ const row=rows[0];
+ if(target==="db-ceo-alerts"){
+  if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).sort().join(",")!=="owners_checked,snapshots_valid"||
+   !Number.isSafeInteger(row.owners_checked)||row.owners_checked<1||row.owners_checked>100||
+   row.snapshots_valid!==row.owners_checked)throw Error("Invalid VPS DB report");
+  return rows;
+ }
+ const key=target==="db-fingerprint"?"schema_categories":"ceo_acl";
  if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==1||
  !Object.hasOwn(row,key)||row[key]!== (target==="db-fingerprint"?39:true))throw Error("Invalid VPS DB report");
  return rows;

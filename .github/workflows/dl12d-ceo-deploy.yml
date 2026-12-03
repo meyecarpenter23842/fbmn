@@ -54,6 +54,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     environment: ceo-release
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      actions: read
+      deployments: write
     env:
       VERCEL_ORG_ID: team_hUFtVIsg2fKzwGlfi2Lrw1du
       VERCEL_PROJECT_ID: prj_aR7k1l9K9CRhIE7Ao1yAaIKnL26B
@@ -149,6 +156,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
@@ -170,6 +178,17 @@ jobs:
             if (u.protocol !== "https:" || !u.hostname.endsWith(".vercel.app")) process.exit(1);
           '
           echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Record reviewed DB release evidence
+        if: needs.authorize.outputs.target == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FBMN_RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          FBMN_UPSTREAM_READ_TOKEN: ${{ secrets.FBMN_UPSTREAM_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ needs.authorize.outputs.target }}
+          DEPLOY_URL: ${{ steps.publish.outputs.url }}
+        run: node scripts/assert-db-release-alignment.mjs --record ceo
       - name: Record release
         env:
           DEPLOY_URL: ${{ steps.publish.outputs.url }}
