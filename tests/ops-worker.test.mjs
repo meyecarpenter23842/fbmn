@@ -4,11 +4,11 @@ import {createOpsWorker} from "../backend/admin-api/ops-worker-handler.mjs";
 import {sanitizeOpsReport} from "../backend/admin-api/ops-report.mjs";
 import {currentIntent,fetchOpsReport} from "../scripts/ops-comment-run.mjs";
 
-const TOKEN="a".repeat(64), origin="https://fbmn-db-ops-rehearsal.example.workers.dev";
+const TOKEN="a".repeat(64), origin="https://fbmn-db-ops-rehearsal.fbmn-alibaba240185.workers.dev";
 const env={FBMN_DB_OPS_TOKEN:TOKEN,OPS_HYPERDRIVE:{connectionString:"test-only"},OPS_RATE_LIMITER:{limit:async()=>({success:true})}};
 const req=(path="/v1/db/health",token=TOKEN,method="GET")=>
   new Request(origin+path,{method,headers:{Authorization:"Bearer "+token}});
-function fakeFactory(identity={role:"fbmn_ops_readonly",db:"fbmn_rehearsal",read_only:"on"},error=false){
+function fakeFactory(identity={role:"fbmn_ops_readonly",login:"fbmn_ops_readonly",db:"fbmn_rehearsal",read_only:"on"},error=false,target="rehearsal"){
   const calls=[];
   const createClient=()=>{
     calls.push("create");
@@ -22,7 +22,7 @@ function fakeFactory(identity={role:"fbmn_ops_readonly",db:"fbmn_rehearsal",read
         return {rows:[]};
       }};
   };
-  return {calls,worker:createOpsWorker({createClient})};
+  return {calls,worker:createOpsWorker({createClient,target})};
 }
 test("only authorized fixed GET operations may access DB",async()=>{
   const {calls,worker}=fakeFactory();
@@ -76,7 +76,7 @@ test("Actions only forwards token to expected rehearsal HTTPS origin without red
     return Response.json({ok:true,report:{target:"rehearsal",check:"health",latency_ms:3,rows:[{server_version_num:180007}]}});
   };
   assert.deepEqual((await fetchOpsReport(e,"health",ok)).rows,[{server_version_num:180007}]);
-  for(const invalid of ["http://"+origin.slice(8),"https://evil.example","https://fbmn-db-ops-rehearsal.example.workers.dev/other"]){
+  for(const invalid of ["http://"+origin.slice(8),"https://evil.example","https://fbmn-db-ops-rehearsal.fbmn-alibaba240185.workers.dev/other"]){
     await assert.rejects(()=>fetchOpsReport({...e,FBMN_DB_OPS_URL:invalid},"health",()=>assert.fail("Should not fetch")));
   }
   await assert.rejects(()=>fetchOpsReport(e,"SELECT 1",()=>assert.fail("Should not fetch")));
@@ -119,4 +119,44 @@ test("DB read revalidates original comment against live GitHub on both authorize
  await assert.rejects(()=>currentIntent(opsEnv,opsEvent,opsMock(liveComment,{number:131,state:"closed"})),/Issue closed/);
  await assert.rejects(()=>currentIntent({...opsEnv,GITHUB_RUN_ATTEMPT:"2"},opsEvent,
    ()=>assert.fail("Rerun must not query GitHub or DB")),/Rerun denied/);
+});
+
+test("live OPS is fixed to its dedicated database and session login; rehearsal cannot cross targets",async()=>{
+ const live={role:"fbmn_ops_live_readonly",login:"fbmn_ops_live_readonly",db:"fbmn_live",read_only:"on"};
+ const f=fakeFactory(live,false,"production");
+ const result=await f.worker.fetch(req(),env);
+ assert.equal(result.status,200);
+ assert.equal((await result.json()).report.target,"production");
+ for(const id of [{...live,db:"fbmn_rehearsal"},{...live,login:"postgres"},{...live,role:"fbmn_ops_readonly"},undefined]){
+   const bad=fakeFactory(id,false,"production");
+   assert.equal((await bad.worker.fetch(req(),env)).status,503);
+ }
+ assert.equal((await fakeFactory(live).worker.fetch(req(),env)).status,503);
+});
+test("live runner uses exact own-account origin, explicit gate and production report",async()=>{
+ const url="https://fbmn-db-ops-live.fbmn-alibaba240185.workers.dev";
+ const e={FBMN_OPS_DB_TARGET:"production",FBMN_OPS_LIVE_READ_ENABLED:"true",FBMN_DB_OPS_URL:url,FBMN_DB_OPS_TOKEN:TOKEN};
+ const payload={ok:true,report:{target:"production",check:"health",latency_ms:3,rows:[{server_version_num:180007}]}};
+ const ok=async(u,opts)=>{
+  assert.equal(String(u),url+"/v1/db/health");
+  assert.equal(opts.redirect,"error");
+  assert.equal(opts.headers.Authorization,"Bearer "+TOKEN);
+  return Response.json(payload);
+ };
+ assert.equal((await fetchOpsReport(e,"health",ok)).target,"production");
+ for(const changed of [
+  {...e,FBMN_OPS_LIVE_READ_ENABLED:"false"},{...e,FBMN_OPS_DB_TARGET:"rehearsal"},
+  {...e,FBMN_DB_OPS_URL:origin},{...e,FBMN_DB_OPS_URL:"https://fbmn-db-ops-live.other.workers.dev"},
+  {...e,FBMN_DB_OPS_URL:url+"/other"},
+ ]) await assert.rejects(()=>fetchOpsReport(changed,"health",()=>assert.fail("Must not send credential")));
+ await assert.rejects(()=>fetchOpsReport(e,"health",async()=>Response.json({...payload,report:{...payload.report,target:"rehearsal"}})),/Invalid diagnostic report/);
+});
+test("production commands require matching target and explicit enablement before using a credential",async()=>{
+ const liveEvent={...opsEvent,comment:{...opsEvent.comment,body:"/db health"}};
+ const liveComment={...liveEvent.comment,issue_url:"https://api.github.com/repos/"+repo+"/issues/131"};
+ const e={...opsEnv,FBMN_OPS_DB_TARGET:"production",FBMN_OPS_LIVE_READ_ENABLED:"true"};
+ assert.deepEqual(await currentIntent(e,liveEvent,opsMock(liveComment)),{kind:"db-read",target:"production",check:"health"});
+ await assert.rejects(()=>currentIntent(opsEnv,liveEvent,opsMock(liveComment)),/Unexpected diagnostic command/);
+ await assert.rejects(()=>currentIntent({...e,FBMN_OPS_LIVE_READ_ENABLED:"false"},liveEvent,opsMock(liveComment)),/not enabled/);
+ await assert.rejects(()=>currentIntent(e,opsEvent,opsMock()),/Unexpected diagnostic command/);
 });

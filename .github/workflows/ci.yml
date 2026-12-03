@@ -431,6 +431,33 @@ jobs:
           cmp -s "$before_manifest" "$after_manifest"
           rm -f "$before_manifest" "$after_manifest"
           echo 'Live business manifest runtime tests PASS (104 objects; row multiset, sequence drift, array bounds)'
+          # Live OPS SQL only on the disposable local PG fixture after manifest tests.
+          manifest_psql <<'SQL'
+          CREATE TABLE fbmn_admin.audit_events(action text,outcome text,created_at timestamptz);
+          INSERT INTO fbmn_admin.audit_events VALUES
+            ('session.read','allowed','2026-12-01T00:00:00Z'),
+            ('session.read','denied','2026-12-01T00:01:00Z'),
+            ('other','allowed','2026-12-01T00:02:00Z');
+          GRANT USAGE ON SCHEMA fbmn_admin,fbmn_catalog,fbmn_catalog_private,fbmn_public,futurebook TO neondb_owner;
+          GRANT SELECT ON ALL TABLES IN SCHEMA fbmn_admin,fbmn_catalog,fbmn_catalog_private,fbmn_public,futurebook TO neondb_owner;
+          GRANT USAGE ON SCHEMA fbmn_admin TO PUBLIC;
+          GRANT SELECT ON fbmn_admin.audit_events TO PUBLIC;
+          SQL
+          if manifest_psql < backend/postgresql/live-ops-readonly.sql > "$output" 2>&1; then
+            echo 'Unsafe PUBLIC table access accepted'; exit 1
+          fi
+          grep -Fq 'Diagnostic role has direct non-system table access' "$output"
+          test "$(manifest_psql -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_ops_live_readonly'")" = 0
+          manifest_psql -c 'REVOKE SELECT ON fbmn_admin.audit_events FROM PUBLIC; REVOKE USAGE ON SCHEMA fbmn_admin FROM PUBLIC'
+          manifest_psql < backend/postgresql/live-ops-readonly.sql
+          test "$(manifest_psql -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_ops_live_readonly' AND NOT rolcanlogin AND NOT rolinherit")" = 1
+          test "$(manifest_psql -c "SET ROLE fbmn_ops_live_readonly; SELECT allowed,denied FROM fbmn_ops.session_summary()")" = '1|1'
+          test "$(manifest_psql -c "SET ROLE fbmn_ops_live_readonly; SELECT count(*) FROM fbmn_ops.counts()")" = 5
+          if manifest_psql -c 'SET ROLE fbmn_ops_live_readonly; SELECT * FROM fbmn_admin.audit_events' > "$output" 2>&1; then
+            echo 'Unexpected direct table access'; exit 1
+          fi
+          echo 'Live OPS SQL runtime PASS: NOLOGIN, aggregate-only, negative ACL rollback (isolated fixture)'
+
       - name: Build Next.js
         run: npm run build
         env:
@@ -531,6 +558,9 @@ jobs:
         working-directory: backend/admin-api
       - name: Bundle isolated rehearsal OPS Worker without deploying
         run: npx --no-install wrangler deploy --dry-run --config wrangler.ops-rehearsal.jsonc --outdir ../../.tmp-ops-worker-bundle
+        working-directory: backend/admin-api
+      - name: Bundle isolated live OPS Worker without deploying
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.ops-live.jsonc --outdir ../../.tmp-ops-live-worker-bundle
         working-directory: backend/admin-api
       - name: Bundle isolated rehearsal Admin HTTP Worker without deploying
         run: npx --no-install wrangler deploy --dry-run --config wrangler.http-rehearsal.jsonc --outdir ../../.tmp-admin-http-rehearsal-bundle
