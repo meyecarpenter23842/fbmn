@@ -2,6 +2,7 @@
  * This module is a pure authorization/parser layer, not a deployment authorization.
  * Production release still requires the existing CI/Codex and sync gates.
  */
+import {parseVpsDbCommand} from "./ops-vps-db-command.mjs";
 const REPOSITORY = "meyecarpenter23842/fbmn";
 const ISSUE = 131;
 const checks = ["health", "schema", "counts", "activity", "session"];
@@ -35,6 +36,8 @@ function parseOpsComment(event, repository) {
       return {kind: "db-read", target: "rehearsal", check};
   }
   if (vps.has(command)) return {kind:"vps",target:vps.get(command)};
+  const dbTarget=parseVpsDbCommand(command);
+  if(dbTarget)return {kind:"vps",target:dbTarget};
   if (releases.has(command)) {
     return {kind: "deploy", target: releases.get(command)};
   }

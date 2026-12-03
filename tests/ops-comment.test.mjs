@@ -24,6 +24,8 @@ test("any current write-level collaborator can read and deploy without fixed acc
     assert.deepEqual(await authorize(event("/deploy admin worker staging",id)),{kind:"deploy",target:"admin-worker-live"});
     assert.deepEqual(await authorize(event("/vps ops preflight",id)),{kind:"vps",target:"preflight"});
     assert.deepEqual(await authorize(event("/vps ops provision",id),"admin"),{kind:"vps",target:"provision"});
+    assert.deepEqual(await authorize(event("/vps db tables",id)),{kind:"vps",target:"db-tables"});
+    assert.deepEqual(await authorize(event("/vps db describe fbmn_catalog.skus",id)),{kind:"vps",target:"db-describe:fbmn_catalog.skus"});
   }
 });
 test("OPS rejects invalid events and commands before permission lookup",async()=>{
@@ -44,6 +46,11 @@ test("OPS rejects invalid events and commands before permission lookup",async()=
     event("/vps ops preflight; whoami"),
     event("/vps ssh cat /etc/shadow"),
     event("/vps ops provision fbmn_rehearsal"),
+    event("/vps db count pg_catalog.pg_authid"),
+    event("/vps db count fbmn_admin.t1;DROP"),
+    event("/vps db describe fbmn_admin.t1\n"),
+    event("/vps db count neon_auth.user"),
+    event("/vps db SELECT * FROM fbmn_catalog.skus"),
   ]) await assert.rejects(()=>authorizeOpsComment(bad,repo,"test-token",never),/Invalid OPS|Unsupported OPS/);
   await assert.rejects(()=>authorizeOpsComment(e,"alibaba240185/fbmn","test-token",never),/Invalid OPS/);
 });

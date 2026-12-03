@@ -460,6 +460,20 @@ jobs:
           grep -Fxq 'ops_schema_exists=1' "$output"
           test "$(manifest_psql < backend/postgresql/vps-ops-verify.sql)" = "$(printf 'ops_aggregate_schemas=5\nops_aggregate_sessions=1')"
           echo 'VPS fixed preflight and NOLOGIN aggregate verification SQL PASS (isolated fixture)'
+          # Exact command-generated read SQL and sanitized JSON against the real
+          # disposable PG18.7 fixture. No production credential or network.
+          for target in db-health db-schema db-counts db-activity db-session db-tables db-describe:fbmn_admin.audit_events db-count:fbmn_admin.audit_events; do
+            node scripts/ops-vps-db-read.mjs --sql "$target" | manifest_psql > "$output"
+            node scripts/ops-vps-db-read.mjs --validate "$target" < "$output" >/dev/null
+          done
+          node scripts/ops-vps-db-read.mjs --sql db-count:fbmn_admin.audit_events | manifest_psql > "$output"
+          test "$(node scripts/ops-vps-db-read.mjs --validate db-count:fbmn_admin.audit_events < "$output")" = '[{"schema":"fbmn_admin","table":"audit_events","row_count":"3"}]'
+          manifest_psql -c 'CREATE VIEW fbmn_admin.ops_view_fixture AS SELECT * FROM fbmn_admin.audit_events'
+          if node scripts/ops-vps-db-read.mjs --sql db-count:fbmn_admin.ops_view_fixture | manifest_psql > "$output" 2>&1; then
+            echo 'Unexpected view count accepted'; exit 1
+          fi
+          grep -Fq 'Expected ordinary heap table' "$output"
+          echo 'VPS DB inspection SQL PASS (eight read reports, exact heap count, view rejected; isolated fixture)'
           test "$(manifest_psql -c "SELECT count(*) FROM pg_roles WHERE rolname='fbmn_ops_live_readonly' AND NOT rolcanlogin AND NOT rolinherit")" = 1
           test "$(manifest_psql -c "SET ROLE fbmn_ops_live_readonly; SELECT allowed,denied FROM fbmn_ops.session_summary()")" = '1|1'
           test "$(manifest_psql -c "SET ROLE fbmn_ops_live_readonly; SELECT count(*) FROM fbmn_ops.counts()")" = 5

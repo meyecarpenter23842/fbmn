@@ -5,6 +5,8 @@ import {tmpdir} from "node:os";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {authorizeOpsVps,safeOpsVerificationApiFailure} from "./authorize-ops-release.mjs";
+import {parseVpsDbTarget} from "./ops-vps-db-command.mjs";
+import {buildVpsDbRead,parseVpsDbRead} from "./ops-vps-db-read.mjs";
 
 const HOST="140.238.155.28";
 const SSH_COMMAND="sudo -n -u postgres /usr/bin/psql -X -qAt -v ON_ERROR_STOP=1 -d fbmn_live";
@@ -45,7 +47,8 @@ export function sshArgs(dir){
     "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no",
     "-o","RequestTTY=no","--","ubuntu@"+HOST,SSH_COMMAND];
 }
-export function withVpsSsh(env,work,spawn=spawnSync){
+export function withVpsSsh(env,work,spawn=spawnSync,target){
+  const approvedRead=parseVpsDbTarget(target)?buildVpsDbRead(target):null;
   if(env.VPS_HOST!==HOST)throw Error("Missing or unexpected VPS_HOST");
   const known=(env.VPS_KNOWN_HOSTS||"").trim();
   const hostPattern=/^140\.238\.155\.28 ssh-ed25519 [A-Za-z0-9+/]+={0,2}$/;
@@ -59,9 +62,12 @@ export function withVpsSsh(env,work,spawn=spawnSync){
     writeFileSync(join(dir,"identity"),key+"\n",{mode:0o600,flag:"wx"});
     writeFileSync(join(dir,"known_hosts"),known+"\n",{mode:0o600,flag:"wx"});
     const run=statement=>{
-      if(![PREFLIGHT,PROVISION,VERIFY].includes(statement))throw Error("Unexpected SQL payload");
+      if(![PREFLIGHT,PROVISION,VERIFY].includes(statement)&&
+         (approvedRead===null||statement!==approvedRead))throw Error("Unexpected SQL payload");
+      // A read command can never use the provisioning SQL.
+      if(approvedRead!==null&&statement!==approvedRead)throw Error("Unexpected SQL payload");
       const result=spawn("/usr/bin/ssh",sshArgs(dir),{
-        input:statement,encoding:"utf8",timeout:90000,maxBuffer:65536,
+        input:statement,encoding:"utf8",timeout:90000,maxBuffer:262144,
         env:{PATH:"/usr/bin:/bin",HOME:dir,LANG:"C",LC_ALL:"C"},
         stdio:["pipe","pipe","pipe"],
       });
@@ -72,6 +78,7 @@ export function withVpsSsh(env,work,spawn=spawnSync){
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 export function runVpsOperation(target,run){
+  if(parseVpsDbTarget(target))return {rows:parseVpsDbRead(target,run(buildVpsDbRead(target)))};
   if(!["preflight","provision"].includes(target))throw Error("Unsupported VPS operation");
   const before=parseVpsReport(run(PREFLIGHT));
   if(target==="preflight")return before;
@@ -98,10 +105,16 @@ async function main(){
   }
   if(process.argv[2]!=="run"||env.EXPECTED_SHA!==result.sha||env.EXPECTED_TARGET!==result.target)
     throw Error("Unexpected VPS execution context");
-  const report=withVpsSsh(env,run=>runVpsOperation(result.target,run));
-  const lines=Object.entries(report).map(([k,v])=>k+"="+v).join("\n");
-  console.log("FBMN_VPS_"+result.target.toUpperCase()+"_PASS\n"+lines);
-  appendFileSync(env.GITHUB_STEP_SUMMARY,"## VPS "+result.target+" — fbmn_live, local peer postgres\n\n"+lines+"\n\nNOLOGIN provisioning only; no credential or release change. Connection counts and aggregate audit are not authenticated end-to-end Admin/CEO acceptance.\n");
+  const report=withVpsSsh(env,run=>runVpsOperation(result.target,run),spawnSync,result.target);
+  if(parseVpsDbTarget(result.target)){
+    const lines=report.rows.map(row=>JSON.stringify(row)).join("\n");
+    console.log("FBMN_VPS_DB_READ_PASS "+result.target+"\n"+lines);
+    appendFileSync(env.GITHUB_STEP_SUMMARY,"## VPS "+result.target+" — fbmn_live, READ ONLY\n\n"+lines.split("\n").map(line=>"    "+line).join("\n")+"\n\nMetadata/aggregates only. No raw rows or credential changes. Table statistics are estimates; count command is exact for an ordinary heap.\n");
+  }else{
+    const lines=Object.entries(report).map(([k,v])=>k+"="+v).join("\n");
+    console.log("FBMN_VPS_"+result.target.toUpperCase()+"_PASS\n"+lines);
+    appendFileSync(env.GITHUB_STEP_SUMMARY,"## VPS "+result.target+" — fbmn_live, local peer postgres\n\n"+lines+"\n\nNOLOGIN provisioning only; no credential or release change. Connection counts and aggregate audit are not authenticated end-to-end Admin/CEO acceptance.\n");
+  }
 }
 // Only exact fixed messages or typed API errors can enter logs. No raw error,
 // response body, endpoint path, credential, SQL or stderr is displayed.
@@ -124,6 +137,7 @@ export function safeVpsFailure(error){
   "Main advanced during authorization","Unexpected VPS execution context",
   "Missing or unexpected VPS_HOST","Invalid pinned VPS host key","Invalid VPS key format",
   "Unexpected VPS report","Unexpected VPS report field","Unexpected VPS version or role state",
+  "Unsupported VPS DB read","Invalid VPS DB report","VPS table not found or empty catalog",
   "SSH or fixed SQL failed; inspect stage, never print raw output",
   "OPS role/schema already present; inspect preflight, no automatic retry",
   "Unexpected VPS listener or HBA; no provisioning attempted",
