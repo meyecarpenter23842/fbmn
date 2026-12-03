@@ -2,7 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync,readFileSync,statSync} from "node:fs";
 import {dirname} from "node:path";
-import {parseVpsReport,runVpsOperation,withVpsSsh} from "../scripts/ops-vps-run.mjs";
+import {parseVpsReport,runVpsOperation,withVpsSsh,safeVpsFailure} from "../scripts/ops-vps-run.mjs";
+import {OpsVerificationApiError} from "../scripts/authorize-ops-release.mjs";
 const fields={
  server_version:180007,ops_role_exists:0,ops_role_login:0,ops_schema_exists:0,
  ops_other_connect:0,listen_nonloopback:0,hba_invalid:0,hba_nonloopback:0,
@@ -84,4 +85,12 @@ test("VPS workflow is issue-only, dev-only, pinned checkout, shared lock, secret
  assert.match(y,/ops-vps-run\.mjs run/);
  assert.equal((y.match(/secrets\.VPS_SSH_KEY/g)||[]).length,1);
  assert.doesNotMatch(y,/workflow_dispatch:|pull_request:|\$\{\{ github\.event\.comment\.body \}\}/);
+});
+
+test("VPS logs fixed gate reasons and typed API stages, never arbitrary error text",()=>{
+ assert.equal(safeVpsFailure(Error("Exact PR head Codex review not clean")),"Exact PR head Codex review not clean");
+ assert.equal(safeVpsFailure(new OpsVerificationApiError("upstream-ref",404)),"GitHub API upstream-ref HTTP 404");
+ assert.equal(safeVpsFailure(new OpsVerificationApiError("private-token", "secret")),"GitHub API unknown unavailable");
+ assert.equal(safeVpsFailure(Error("GitHub API upstream-ref HTTP 403 secret")),"authorization, configuration or verification failed");
+ assert.equal(safeVpsFailure(Error("secret")),"authorization, configuration or verification failed");
 });

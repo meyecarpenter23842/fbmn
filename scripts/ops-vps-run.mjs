@@ -4,7 +4,7 @@ import {resolve,join} from "node:path";
 import {tmpdir} from "node:os";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {authorizeOpsVps} from "./authorize-ops-release.mjs";
+import {authorizeOpsVps,safeOpsVerificationApiFailure} from "./authorize-ops-release.mjs";
 
 const HOST="140.238.155.28";
 const SSH_COMMAND="sudo -n -u postgres /usr/bin/psql -X -qAt -v ON_ERROR_STOP=1 -d fbmn_live";
@@ -103,17 +103,39 @@ async function main(){
   console.log("FBMN_VPS_"+result.target.toUpperCase()+"_PASS\n"+lines);
   appendFileSync(env.GITHUB_STEP_SUMMARY,"## VPS "+result.target+" — fbmn_live, local peer postgres\n\n"+lines+"\n\nNOLOGIN provisioning only; no credential or release change. Connection counts and aggregate audit are not authenticated end-to-end Admin/CEO acceptance.\n");
 }
+// Only exact fixed messages or typed API errors can enter logs. No raw error,
+// response body, endpoint path, credential, SQL or stderr is displayed.
+export function safeVpsFailure(error){
+ const known=new Set([
+  "Invalid OPS event","Invalid OPS requester","Invalid OPS command","Unsupported OPS command",
+  "Missing OPS permission token","Unable to verify current repository permission",
+  "OPS requires current write-level repository access","Comment was not an unedited creation",
+  "Unable to verify live OPS comment or Issue","Control Issue closed or invalid",
+  "Comment deleted, edited or not in control Issue",
+  "Rerun denied; submit a fresh Issue comment","Unexpected release workflow context",
+  "Not a VPS command","Release target changed","Missing GitHub read token",
+  "Invalid release verification list","Release verification pagination limit",
+  "Trusted main advanced; issue a new comment","Invalid main tree",
+  "Main must be the latest reviewed same-repo PR merge","Reviewed PR identity mismatch",
+  "Main tree differs from exact reviewed PR","Incomplete PR check results",
+  "Required PR CI not green","VPS requires all exact-head checks green",
+  "Latest main CI not green","Exact PR head Codex review not clean",
+  "Invalid upstream main","Dev and upstream main trees differ",
+  "Main advanced during authorization","Unexpected VPS execution context",
+  "Missing or unexpected VPS_HOST","Invalid pinned VPS host key","Invalid VPS key format",
+  "Unexpected VPS report","Unexpected VPS report field","Unexpected VPS version or role state",
+  "SSH or fixed SQL failed; inspect stage, never print raw output",
+  "OPS role/schema already present; inspect preflight, no automatic retry",
+  "Unexpected VPS listener or HBA; no provisioning attempted",
+  "Provision readback mismatch; inspect preflight before any retry",
+  "NOLOGIN aggregate readback failed; inspect preflight before any retry"
+ ]);
+ const api=safeOpsVerificationApiFailure(error);
+ return api??(known.has(error?.message)?error.message:"authorization, configuration or verification failed");
+}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{await main();}catch(error){
-   const known=[
-     "Missing or unexpected VPS_HOST","Invalid pinned VPS host key","Invalid VPS key format",
-     "SSH or fixed SQL failed; inspect stage, never print raw output",
-     "OPS role/schema already present; inspect preflight, no automatic retry",
-     "Unexpected VPS listener or HBA; no provisioning attempted",
-     "Provision readback mismatch; inspect preflight before any retry",
-     "NOLOGIN aggregate readback failed; inspect preflight before any retry"
-   ];
-   console.error("FBMN VPS failed: "+(known.includes(error?.message)?error.message:"authorization, configuration or verification failed"));
+   console.error("FBMN VPS failed: "+safeVpsFailure(error));
    process.exitCode=1;
  }
 }
