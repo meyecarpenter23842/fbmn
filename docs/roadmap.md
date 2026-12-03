@@ -418,3 +418,6 @@ Thứ tự mới trước DL8: DL11A (Header một hàng, logo giữa 3+3 tab, t
 
 
 - 03/12/2026 DB-VPS OPS: PR #141 actual live fingerprint 39/39 and exact CEO ACL PASS. Follow-up prepares reviewed release continuity (per-component exact post-publish evidence) and fixed read-only CEO alerts snapshot test. Keep release receipt pending until actual authenticated CEO alerts and remaining recovery evidence are documented; no daily production backup, deploy or migration.
+
+
+- 03/12/2026 — DB-VPS OPS final acceptance: [consolidated evidence](https://github.com/meyecarpenter23842/fbmn/pull/136#issuecomment-7383530224); CEO actual alerts SQL 1/1 plus Owner HTTP 200 twice, live schema/ACL checks, Admin and Public smoke, fresh immutable control-plane/source fence and documented original recovery/Auth acceptance. PR proposes the historical verified cutover receipt; release continuity ledger already merged/synced in #142. No automatic deployment, migrations or daily live backup. Existing OPS release flag unchanged pending reviewed receipt merge/sync.
