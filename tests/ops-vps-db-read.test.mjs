@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {parseVpsDbCommand,parseVpsDbTarget} from "../scripts/ops-vps-db-command.mjs";
+import {assertNoPsqlMetaCommands} from "../scripts/ops-vps-db-acceptance.mjs";
 import {buildVpsDbRead,parseVpsDbRead} from "../scripts/ops-vps-db-read.mjs";
 test("fixed grammar permits only approved business relation identifiers",()=>{
  for(const c of ["health","schema","counts","activity","session","tables"]){
@@ -60,4 +61,16 @@ test("live acceptance commands reuse reviewed schema/CEO ACL guards, never repai
  assert.match(buildVpsDbRead("db-ceo-acl"),/CEO table-level privileges differ from source/);
  assert.throws(()=>parseVpsDbRead("db-fingerprint",'[{"schema_categories":38}]'));
  assert.throws(()=>parseVpsDbRead("db-ceo-acl",'[{"ceo_acl":false}]'));
+});
+
+
+test("acceptance payload rejects every psql backslash, including inline pipe commands",()=>{
+ const bs=String.fromCharCode(92);
+ for(const text of ["SELECT 1 "+bs+"g |command","SELECT 1; "+bs+"! command",bs+"i path","SELECT '"+bs+"x'","SELECT 1;\n  "+bs+"g"])
+   assert.throws(()=>assertNoPsqlMetaCommands(text),/Unexpected acceptance SQL source/);
+ assert.equal(assertNoPsqlMetaCommands("SELECT 1;"),"SELECT 1;");
+ const fingerprint=buildVpsDbRead("db-fingerprint");
+ assert.ok(fingerprint.includes("obj|| chr(9)||def,chr(10) ORDER BY"));
+ assert.ok(!fingerprint.includes(bs));
+ assert.ok(!buildVpsDbRead("db-ceo-acl").includes(bs));
 });

@@ -21,17 +21,26 @@ DO $live_guard$ BEGIN
  END IF;
 END $live_guard$;
 `;
+// The two fingerprint escape literals are converted to equivalent chr() calls.
+// No backslash is necessary in the final payload; reject all, including quoted
+// ones, rather than attempting to duplicate psql's client-side lexer.
+export function assertNoPsqlMetaCommands(sql){
+ if(typeof sql!=="string"||sql.includes(String.fromCharCode(92)))throw Error("Unexpected acceptance SQL source");
+ return sql;
+}
 export function buildLiveAcceptanceSql(target){
  if(!isLiveAcceptance(target))throw Error("Unsupported VPS DB read");
  const schema=target==="db-fingerprint";
  let sql=source(schema?"verify-rehearsal-schema-fingerprint.sql":"verify-rehearsal-ceo-acl.sql");
  sql=once(sql,"current_database()<>'fbmn_rehearsal'","current_database()<>'fbmn_live'");
  sql=once(sql,"BEGIN READ ONLY;",guard);
- if(!schema){
+ if(schema){
+  sql=once(sql,"obj|| E'\\t'||def,E'\\n' ORDER BY","obj|| chr(9)||def,chr(10) ORDER BY");
+ }else{
   sql=once(sql,"\\set ON_ERROR_STOP on\n\\if :{?ceo_acl_expect_login}\n\\else\n\\set ceo_acl_expect_login off\n\\endif\n","");
   sql=once(sql,"SET LOCAL fbmn.ceo_acl_expect_login TO :'ceo_acl_expect_login';","SET LOCAL fbmn.ceo_acl_expect_login TO 'on';");
  }
- if(/^\s*\\/m.test(sql))throw Error("Unexpected acceptance SQL source");
+ assertNoPsqlMetaCommands(sql);
  return once(sql,"ROLLBACK;",(schema?"SELECT '[{\"schema_categories\":39}]';":"SELECT '[{\"ceo_acl\":true}]';")+"\nROLLBACK;");
 }
 export function parseLiveAcceptance(target,rows){
